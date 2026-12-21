@@ -1,0 +1,74 @@
+/**
+ * Environment configuration loader and validator using zod.
+ * Fails fast on startup with a clear error message if required variables are missing or invalid.
+ */
+import path from 'path';
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+// Load server/.env if present without overwriting variables already set in the environment.
+dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
+
+const boolString = z.preprocess((val) => {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === 'true' || lower === '1') return true;
+    if (lower === 'false' || lower === '0') return false;
+  }
+  return val;
+}, z.boolean());
+
+const envSchema = z
+  .object({
+    DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
+    TEST_DATABASE_URL: z.string().trim().optional(),
+    JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+    ADMIN_EMAIL: z
+      .string()
+      .trim()
+      .email('ADMIN_EMAIL must be a valid email')
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+    ADMIN_PASSWORD: z
+      .string()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    SIM_INTERVAL_MS: z.coerce.number().int().min(100).default(2500),
+    SIM_OVERS: z.coerce.number().int().min(1).max(50).default(10),
+    SIM_AUTOSTART: boolString.default(true),
+    RETAIN_GAMES: z.coerce.number().int().min(1).default(5)
+  })
+  .superRefine((data, ctx) => {
+    if (data.NODE_ENV === 'production') {
+      if (!data.ADMIN_PASSWORD || data.ADMIN_PASSWORD.length < 12) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['ADMIN_PASSWORD'],
+          message: 'ADMIN_PASSWORD must be at least 12 characters in production'
+        });
+      }
+      if (!data.ADMIN_EMAIL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['ADMIN_EMAIL'],
+          message: 'ADMIN_EMAIL is required in production'
+        });
+      }
+    }
+  });
+
+export type AppConfig = z.infer<typeof envSchema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((i) => `${i.path.join('.') || 'env'}: ${i.message}`)
+      .join('; ');
+    throw new Error(`Invalid environment configuration: ${details}`);
+  }
+  return parsed.data;
+}
