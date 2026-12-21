@@ -1,0 +1,95 @@
+<!doctype html>
+<!--
+  Temporary Day 1 placeholder match centre page.
+  Polls /api/matches/demo/state every 2 seconds and renders live score and last 6 balls.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Krikbuzz Live — Match Centre (Day 1)</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        max-width: 720px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        background: #0f172a;
+        color: #f8fafc;
+      }
+      .card {
+        background: #1e293b;
+        border: 1px solid #334155;
+        border-radius: 10px;
+        padding: 1.25rem;
+        margin-top: 1rem;
+      }
+      .muted {
+        color: #94a3b8;
+      }
+      .score {
+        font-size: 2rem;
+        font-weight: 700;
+        margin: 0.5rem 0;
+      }
+      ul {
+        list-style: none;
+        padding: 0;
+        margin: 0.75rem 0 0;
+      }
+      li {
+        padding: 0.45rem 0;
+        border-bottom: 1px solid #334155;
+      }
+      li:last-child {
+        border-bottom: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Krikbuzz Live</h1>
+    <div id="status" class="card">Loading...</div>
+
+    <script>
+      const statusEl = document.getElementById('status');
+
+      function formatBall(b) {
+        const tag = b.wicket
+          ? `W (${b.wicketKind})`
+          : b.extraType
+          ? `${b.totalRuns} (${b.extraType})`
+          : `${b.totalRuns} run${b.totalRuns === 1 ? '' : 's'}`;
+        return `Innings ${b.innings} · ${b.over}.${b.delivery} · ${b.bowler} to ${b.batter} — ${tag}`;
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch('/api/matches/demo/state', { cache: 'no-store' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          const inn = data.state.innings2 || data.state.innings1;
+          const lastSix = (data.recentBalls || []).slice(-6).reverse();
+
+          const ballsHtml = lastSix.length
+            ? lastSix.map((b) => `<li>${formatBall(b)}</li>`).join('')
+            : '<li class="muted">No deliveries yet.</li>';
+
+          statusEl.innerHTML = `
+            <div><strong>${data.match.teamA}</strong> vs <strong>${data.match.teamB}</strong></div>
+            <div class="muted">Game #${data.gameNo} · Innings ${data.state.currentInnings}${
+              data.state.target ? ' · Target ' + data.state.target : ''
+            }</div>
+            <div class="score">${inn.runs}/${inn.wickets} <span class="muted" style="font-size:1.1rem">(${inn.overs} ov, RR ${inn.runRate})</span></div>
+            <div><strong>Last 6 balls</strong></div>
+            <ul>${ballsHtml}</ul>
+          `;
+        } catch {
+          statusEl.textContent = 'Could not reach server';
+        }
+      }
+
+      poll();
+      setInterval(poll, 2000);
+    </script>
+  </body>
+</html>
