@@ -1,0 +1,11 @@
+{
+  "name": "krikbuzz-live",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix server ci --include=dev && npm --prefix server run build",
+    "start": "node server/dist/index.js",
+    "dev": "npm --prefix server run dev",
+    "test": "npm --prefix server test"
+  }
+}
