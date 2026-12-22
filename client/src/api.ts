@@ -1,8 +1,9 @@
 /**
- * Typed HTTP API client with an 8-second abort timeout and structured ApiError handling.
- * Fetches match lists and full match state snapshots from the backend REST endpoints.
+ * Typed HTTP API client with an 8-second abort timeout, auth support, and automatic 401 logout hook.
+ * Covers matches, auth (signup/login/me), over predictions, and match leaderboards.
  */
-import { BallDto, MatchState, MatchStatus } from '@domain/types';
+import { Bucket, PredictionStatus } from '@domain/predictions';
+import { BallDto, MatchState, MatchStatus, UserPublic } from '@domain/types';
 
 export interface MatchSummary {
   id: string;
@@ -46,6 +47,52 @@ export interface MatchStateResponse {
   latestSeq: number;
 }
 
+export interface AuthResponse {
+  token: string;
+  user: UserPublic;
+}
+
+export interface OpenOverInfo {
+  gameNo: number;
+  innings: 1 | 2;
+  over: number;
+}
+
+export interface PredictionItem {
+  id: number;
+  matchId: string;
+  gameNo: number;
+  innings: 1 | 2;
+  over: number;
+  bucket: Bucket;
+  status: PredictionStatus;
+  actualRuns: number | null;
+  points: number;
+  createdAt: string;
+  scoredAt: string | null;
+}
+
+export interface OpenPredictionResponse {
+  open: OpenOverInfo | null;
+  myPrediction: PredictionItem | null;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  points: number;
+  score: number;
+  predictions: number;
+  correct: number;
+}
+
+export interface LeaderboardResponse {
+  leaderboard: LeaderboardEntry[];
+  me: LeaderboardEntry | null;
+  updatedAt: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -57,12 +104,38 @@ export class ApiError extends Error {
   }
 }
 
-async function fetchJson<T>(url: string, timeoutMs = 8000): Promise<T> {
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
+async function fetchJson<T>(
+  url: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    token?: string | null;
+    timeoutMs?: number;
+  } = {}
+): Promise<T> {
+  const { method = 'GET', body, token, timeoutMs = 8000 } = options;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
+  const headers: Record<string, string> = {};
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   try {
     const res = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       cache: 'no-store',
       signal: controller.signal
     });
@@ -75,6 +148,9 @@ async function fetchJson<T>(url: string, timeoutMs = 8000): Promise<T> {
     }
 
     if (!res.ok) {
+      if (res.status === 401 && token && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
       const errObj =
         typeof parsed === 'object' &&
         parsed !== null &&
@@ -108,4 +184,69 @@ export async function fetchMatches(): Promise<MatchSummary[]> {
 
 export async function fetchMatchState(matchId: string): Promise<MatchStateResponse> {
   return fetchJson<MatchStateResponse>(`/api/matches/${encodeURIComponent(matchId)}/state`);
+}
+
+export async function signupApi(
+  email: string,
+  password: string,
+  name: string
+): Promise<AuthResponse> {
+  return fetchJson<AuthResponse>('/api/auth/signup', {
+    method: 'POST',
+    body: { email, password, name }
+  });
+}
+
+export async function loginApi(email: string, password: string): Promise<AuthResponse> {
+  return fetchJson<AuthResponse>('/api/auth/login', {
+    method: 'POST',
+    body: { email, password }
+  });
+}
+
+export async function fetchMe(token: string): Promise<{ user: UserPublic }> {
+  return fetchJson<{ user: UserPublic }>('/api/auth/me', { token });
+}
+
+export async function fetchOpenPrediction(
+  matchId: string,
+  token?: string | null
+): Promise<OpenPredictionResponse> {
+  return fetchJson<OpenPredictionResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/predictions/open`,
+    { token }
+  );
+}
+
+export async function submitPrediction(
+  matchId: string,
+  token: string,
+  body: { innings: 1 | 2; over: number; bucket: Bucket }
+): Promise<{ prediction: PredictionItem }> {
+  return fetchJson<{ prediction: PredictionItem }>(
+    `/api/matches/${encodeURIComponent(matchId)}/predictions`,
+    { method: 'POST', token, body }
+  );
+}
+
+export async function fetchMyPredictions(
+  matchId: string,
+  token: string,
+  limit = 20
+): Promise<{ predictions: PredictionItem[] }> {
+  return fetchJson<{ predictions: PredictionItem[] }>(
+    `/api/matches/${encodeURIComponent(matchId)}/predictions/mine?limit=${limit}`,
+    { token }
+  );
+}
+
+export async function fetchLeaderboard(
+  matchId: string,
+  token?: string | null,
+  limit = 20
+): Promise<LeaderboardResponse> {
+  return fetchJson<LeaderboardResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/leaderboard?limit=${limit}`,
+    { token }
+  );
 }

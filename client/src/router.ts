@@ -1,13 +1,19 @@
 /**
- * Minimal hash router for Home (#/) and Match (#/match/:id) screens.
- * Avoids external router dependencies while supporting deep links and browser back/forward.
+ * Minimal hash router for Home (#/), Match (#/match/:id), Login (#/login), and Signup (#/signup).
+ * Avoids external router dependencies while supporting deep links and browser history.
  */
 import { useEffect, useState } from 'react';
 
-export type Route = { name: 'home' } | { name: 'match'; matchId: string };
+export type Route =
+  | { name: 'home' }
+  | { name: 'match'; matchId: string }
+  | { name: 'login' }
+  | { name: 'signup' };
 
 export function parseHashRoute(hash: string): Route {
   const clean = hash.replace(/^#/, '');
+  if (clean === '/login') return { name: 'login' };
+  if (clean === '/signup') return { name: 'signup' };
   const match = /^\/match\/([^/]+)$/.exec(clean);
   if (match) {
     return { name: 'match', matchId: decodeURIComponent(match[1]) };
