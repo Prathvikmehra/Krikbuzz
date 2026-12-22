@@ -45,6 +45,15 @@ Real-time cricket match centre (Day 2 of 5): PostgreSQL persistence, JWT authent
 | `RETAIN_GAMES` | No | `5` | Number of most recent games retained per simulated match |
 | `WS_MAX_CONNECTIONS` | No | `5000` | Maximum concurrent WebSocket connections before `503` |
 | `WS_RING_SIZE` | No | `500` | Per-match in-memory ball ring buffer capacity |
+| `GROQ_API_KEY` | No | — | Groq API key (optional; skipped if unset) |
+| `GEMINI_API_KEY` | No | — | Google Gemini API key (optional; skipped if unset) |
+| `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Default fast Groq model (`console.groq.com/docs/models`) |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Default fast Gemini model (`ai.google.dev/gemini-api/docs/models`) |
+| `GROQ_RPM` | No | `25` | Token-bucket cap for Groq (leaves headroom under 30 RPM free tier for Day 4) |
+| `GEMINI_RPM` | No | `10` | Token-bucket cap for Gemini (conservative for 5–15 RPM free tier) |
+| `LLM_ORDER_MODERATION` | No | `gemini,groq` | Provider priority for chat moderation |
+| `LLM_ORDER_COMMENTARY` | No | `groq,gemini` | Provider priority for Day 4 live ball commentary |
+| `LLM_ORDER_ASK` | No | `groq,gemini` | Provider priority for Day 4 Ask-the-match |
 
 ## Root Scripts
 
@@ -74,6 +83,15 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | `GET /api/matches/:id/predictions/open` | Optional | — | `200 { "open": { "gameNo", "innings", "over" }, "myPrediction": null }` |
 | `GET /api/matches/:id/predictions/mine` | Bearer | `?limit=20` | `200 { "predictions": [...] }` |
 | `GET /api/matches/:id/leaderboard` | Optional | `?limit=20` | `200 { "leaderboard": [{ "rank", "userId", "name", "points", "score", "predictions", "correct" }], "me": null, "updatedAt" }` |
+| `POST /api/matches/:id/chat` | Bearer | `{ "text": "Great shot!" }` | `201 { "message": { "id", "matchId", "userId", "name", "text", "createdAt" } }` |
+| `GET /api/matches/:id/chat` | Public | `?since=0&limit=50` | `200 { "messages": [...], "latestId": 42 }` |
+
+## Chat Rate Limits & Moderation
+
+- **Rate limits (per user ID, never by IP)**: `5` accepted messages per `10 s` and `15` total attempts per `10 s`. Exceeding either returns `429 RATE_LIMITED` with a `Retry-After` header (seconds) and `details.retryAfterMs`. Blocked (`422`) messages release the 5-message acceptance slot.
+- **Moderation layers**:
+  1. **Layer 1 (Rules)**: Unicode NFKC, leetspeak/separator/zero-width normalization, word-boundary profanity/slur matching (Scunthorpe-safe), directed-insult proximity checks, threats, self-harm, and spam links/phones—while allowing normal cricket banter (`"killer yorker"`, `"smashed it"`). Blocks return `422 MESSAGE_BLOCKED` with `details.category` and write a 60-char excerpt to `moderation_log`.
+  2. **Layer 2 (LLM)**: If rules pass, text has `>= 2` words, and an LLM provider is configured, checks with delimited untrusted input and a 60 s normalized cache. If all providers fail or time out (2.5 s), chat fails open with `moderation = 'rules_only'`.
 
 ## Predictions & Scoring
 
@@ -104,6 +122,7 @@ Only `type: "ball"` messages contain a `seq` field so clients scanning for `seq`
 | `hb` | `t` | every 15 s heartbeat |
 | `over_scored` | `matchId`, `gameNo`, `innings`, `over`, `runs`, `bucket` | after an over finishes and predictions are scored |
 | `leaderboard` | `matchId`, `top`, `updatedAt` | top-10 cumulative leaderboard after an over is scored |
+| `chat` | `id`, `matchId`, `userId`, `name`, `text`, `createdAt` | when a fan chat message is posted and approved |
 
 Client -> server supports `{"type":"ping"}` (server responds `{"type":"pong","t":...}`); any other input is ignored.
 

@@ -48,7 +48,7 @@ Vite aliases `@domain` directly to `server/src/domain` (`types.ts`, `ball.ts`, `
 
 ## What breaks first at 100,000 fans
 
-1. **One Node process writing the same bytes to 100k sockets**: we serialize each ball once, disable per-message compression, and send the exact same string to every socket; on Day 4, fan-out shards across multiple Node instances connected via Redis pub/sub.
+1. **One Node process writing the same bytes to 100k sockets (balls & chat storms)**: a viral wicket causes a chat burst with the same `O(N)` fan-out write amplification as ball ticks; we serialize each payload once, disable per-message compression, enforce per-user chat rate limits, batch chat room broadcasts in ~100 ms windows or sample chat in huge rooms, and on Day 4 shard rooms across multiple Node instances via Redis pub/sub.
 2. **Reconnect thundering herd**: after a brief network blip or server restart, thousands of clients reconnect simultaneously; the server absorbs replay bursts from the in-memory `RingBuffer` instead of hitting PostgreSQL, while clients spread reconnects using full-jitter exponential backoff.
 3. **LLM rate limits (Day 4)**: AI commentary generation cannot sit on the critical delivery path or match the fan-out rate; it must be decoupled with queues, strict timeouts, and deterministic template fallbacks so balls still stream even when the LLM throttles.
 
@@ -69,3 +69,25 @@ Each match's top-100 cumulative leaderboard is cached in memory in `predictions/
 ## Client auth token storage
 
 JWT tokens are persisted in `localStorage` (`client/src/auth/storage.ts`) and sent as `Authorization: Bearer <token>` headers rather than cookies. This keeps WebSocket upgrades cookie-free (preventing CSRF/CSWSH) and stays safe against XSS because React escapes all rendered text and Helmet enforces `script-src 'self'` with inline scripts forbidden.
+
+## Chat pipeline order and why
+
+`POST /api/matches/:id/chat` executes in a fixed order:
+1. `requireAuth` (identifies `user_id` so limits are per-user, never per-IP across shared mobile carrier NATs).
+2. Text validation & sanitization (trim, NFC, strip control/zero-width chars, `1..280` code points).
+3. `attemptLimiter.tryReserve(userId)` (15 attempts / 10 s — protects the LLM quota from abusive spam floods).
+4. `messageLimiter.tryReserve(userId)` (5 accepted messages / 10 s — synchronous reservation avoids race bursts).
+5. `moderation.moderate(cleanText)`: if blocked, we call `msgReserve.release()` so a rejected message does not eat the user's 5-message acceptance budget, log a 60-char excerpt to `moderation_log`, and return `422`.
+6. Persist in `chat_messages` (pruning beyond 2000 messages per match every 100th insert) and broadcast via `roomBus`.
+
+## Moderation: rules first, LLM second, fail-open policy
+
+Layer 1 runs deterministic Unicode/leetspeak/separator normalization and token-boundary rules first with zero network calls. Known profanity, slurs, threats, harassment, and spam are blocked immediately before ever touching an LLM. Layer 2 runs only when rules pass, the text has at least 2 words, and an LLM provider is configured. User text is wrapped inside `<<<MESSAGE ... MESSAGE>>>` delimiters and marked as untrusted data. Verdicts are cached for 60 s by normalized text. If the LLM times out (2.5 s), errors, or returns malformed JSON, moderation **fails open** with `moderation = 'rules_only'` and increments a fallback metric so live fan chat keeps working during external provider outages.
+
+## LLM provider layer: order, token buckets, circuit breaker
+
+`LlmRouter` (`server/src/llm/router.ts`) serves moderation today and commentary/Ask tomorrow:
+- **Per-purpose order**: `LLM_ORDER_MODERATION` (`gemini,groq`), `LLM_ORDER_COMMENTARY` (`groq,gemini`), `LLM_ORDER_ASK` (`groq,gemini`), automatically skipping any provider without an API key.
+- **Token buckets**: continuous RPM buckets (`GROQ_RPM=25`, `GEMINI_RPM=10`) prevent exceeding free-tier quotas and reserve Groq headroom for Day 4 commentary.
+- **Circuit breaker**: 3 consecutive failures or any HTTP `429` opens a provider's breaker for 30 s (or `Retry-After` if longer), shifting traffic immediately to the fallback provider.
+- **Concurrency cap**: bounds in-flight requests per purpose (moderation max 4) so slow upstream calls cannot exhaust sockets.
