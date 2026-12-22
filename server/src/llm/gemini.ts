@@ -1,0 +1,70 @@
+/**
+ * Google Gemini REST generateContent provider using built-in fetch and AbortController.
+ * Passes the API key in x-goog-api-key so secrets never appear in request URLs or logs.
+ */
+import { LlmCallError, LlmProvider, LlmRequest, parseRetryAfterHeader } from './types';
+
+export class GeminiProvider implements LlmProvider {
+  readonly name = 'gemini';
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly model: string
+  ) {}
+
+  async complete(req: LlmRequest): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), req.timeoutMs);
+
+    try {
+      const generationConfig: Record<string, unknown> = {
+        maxOutputTokens: req.maxTokens,
+        temperature: 0
+      };
+      if (req.json) {
+        generationConfig.responseMimeType = 'application/json';
+      }
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        this.model
+      )}:generateContent`;
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: req.system }] },
+          contents: [{ role: 'user', parts: [{ text: req.user }] }],
+          generationConfig
+        }),
+        signal: controller.signal
+      });
+
+      if (!res.ok) {
+        const retryAfterMs = parseRetryAfterHeader(res.headers.get('retry-after'));
+        throw new LlmCallError(`Gemini HTTP ${res.status}`, res.status, retryAfterMs);
+      }
+
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      const text = parts.map((p) => p.text ?? '').join('');
+      if (text.length === 0) {
+        throw new LlmCallError('Gemini returned empty completion');
+      }
+      return text;
+    } catch (err) {
+      if (err instanceof LlmCallError) throw err;
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new LlmCallError('Gemini request timed out');
+      }
+      throw new LlmCallError('Gemini request failed');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
