@@ -36,7 +36,9 @@ export async function setupTestDb(): Promise<AppConfig> {
 }
 
 export async function resetTestDb(cfg: AppConfig): Promise<void> {
-  await query('TRUNCATE TABLE balls, users, matches RESTART IDENTITY CASCADE');
+  await query(
+    'TRUNCATE TABLE moderation_log, chat_messages, predictions, balls, users, matches RESTART IDENTITY CASCADE'
+  );
   await seedDatabase(cfg);
 }
 
