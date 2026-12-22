@@ -51,3 +51,21 @@ Vite aliases `@domain` directly to `server/src/domain` (`types.ts`, `ball.ts`, `
 1. **One Node process writing the same bytes to 100k sockets**: we serialize each ball once, disable per-message compression, and send the exact same string to every socket; on Day 4, fan-out shards across multiple Node instances connected via Redis pub/sub.
 2. **Reconnect thundering herd**: after a brief network blip or server restart, thousands of clients reconnect simultaneously; the server absorbs replay bursts from the in-memory `RingBuffer` instead of hitting PostgreSQL, while clients spread reconnects using full-jitter exponential backoff.
 3. **LLM rate limits (Day 4)**: AI commentary generation cannot sit on the critical delivery path or match the fan-out rate; it must be decoupled with queues, strict timeouts, and deterministic template fallbacks so balls still stream even when the LLM throttles.
+
+## Predictions: locking and scoring
+
+`POST /api/matches/:id/predictions` runs inside a PostgreSQL transaction that acquires `SELECT ... FROM matches WHERE id = $1 FOR SHARE`. The simulator's `advanceMatch()` acquires `SELECT ... FROM matches WHERE id = $1 FOR UPDATE`. Because `FOR SHARE` and `FOR UPDATE` conflict on the same match row, a prediction request either commits **before** the simulator inserts the first ball of that over, or blocks until the ball transaction commits and then sees the started over and rejects with `409 OVER_LOCKED`. There is no race window between checking openness and inserting.
+
+Over scoring executes inside the **same** transaction as the ball `INSERT` whenever a ball is the 6th legal delivery of an over or ends an innings. Only `status = 'pending'` rows are updated (`WHERE ... AND status = 'pending'`), making scoring strictly idempotent even if invoked twice. Unbowled future overs are marked `status = 'expired'` when an innings or game finishes, and `roomBus` publishes `over_scored` and `leaderboard` only **after** commit.
+
+## Why the database enforces one prediction per over
+
+`002_predictions.sql` defines `CONSTRAINT predictions_one_per_over UNIQUE (user_id, match_id, game_no, innings, over_no)`. Even if a client double-taps or fires 10 concurrent `POST` requests before any row commits, PostgreSQL rejects duplicates with SQLSTATE `23505`, which the API maps cleanly to `409 ALREADY_PREDICTED`.
+
+## Leaderboard caching
+
+Each match's top-100 cumulative leaderboard is cached in memory in `predictions/repo.ts` for 1 second (`LEADERBOARD_TTL_MS = 1000`), and invalidated immediately right after an over is scored. Under high fan traffic, opening the Leaderboard tab produces roughly one SQL query per second instead of scanning `predictions` for every visitor, while still showing fresh ranks right after each over finishes.
+
+## Client auth token storage
+
+JWT tokens are persisted in `localStorage` (`client/src/auth/storage.ts`) and sent as `Authorization: Bearer <token>` headers rather than cookies. This keeps WebSocket upgrades cookie-free (preventing CSRF/CSWSH) and stays safe against XSS because React escapes all rendered text and Helmet enforces `script-src 'self'` with inline scripts forbidden.

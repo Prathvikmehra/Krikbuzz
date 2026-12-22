@@ -70,6 +70,23 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | `GET /api/matches/:id/state` | Public | — | `200 { "match", "gameNo", "battingFirst", "battingSecond", "state", "recentBalls", "gameBalls", "latestSeq" }` |
 | `GET /api/matches/:id/balls` | Public | `?since=0&limit=1000` | `200 { "balls": [...], "latestSeq": 42, "oldestSeq": 1, "hasMore": false }` |
 | `POST /api/matches/:id/simulate` | Admin | `{ "action": "tick" \| "start" \| "stop" \| "reset" }` | `200 { "ok": true, "action": "tick", "latestSeq": 43 }` |
+| `POST /api/matches/:id/predictions` | Bearer | `{ "innings": 1\|2, "over": 2, "bucket": "0-5"\|"6-10"\|"11+" }` | `201 { "prediction": { "id", "matchId", "gameNo", "innings", "over", "bucket", "status": "pending", "points": 0 } }` |
+| `GET /api/matches/:id/predictions/open` | Optional | — | `200 { "open": { "gameNo", "innings", "over" }, "myPrediction": null }` |
+| `GET /api/matches/:id/predictions/mine` | Bearer | `?limit=20` | `200 { "predictions": [...] }` |
+| `GET /api/matches/:id/leaderboard` | Optional | `?limit=20` | `200 { "leaderboard": [{ "rank", "userId", "name", "points", "score", "predictions", "correct" }], "me": null, "updatedAt" }` |
+
+## Predictions & Scoring
+
+Fans predict total runs (including extras) for an upcoming over before it starts:
+
+| Bucket | Runs in Over | Exact Match | Adjacent Bucket | Far Bucket |
+| --- | --- | --- | --- | --- |
+| `0-5` | 0 to 5 | +10 pts | +3 pts (`6-10`) | 0 pts (`11+`) |
+| `6-10` | 6 to 10 | +10 pts | +3 pts (`0-5` or `11+`) | — |
+| `11+` | 11 or more | +10 pts | +3 pts (`6-10`) | 0 pts (`0-5`) |
+
+- **Lock rule**: An over is open only before its first ball is inserted (`409 OVER_LOCKED` once play in that over begins, `409 NO_OPEN_OVER` between games). Each fan may submit at most one prediction per `(match, gameNo, innings, over)` (`409 ALREADY_PREDICTED`).
+- **Scoring & expiry**: Scoring runs atomically in the simulator transaction when the 6th legal ball completes the over (or when an innings ends mid-over). Unbowled future overs when an innings or game ends are marked `expired`.
 
 ## WebSocket protocol
 
@@ -85,6 +102,8 @@ Only `type: "ball"` messages contain a `seq` field so clients scanning for `seq`
 | `reset` | `latestSeq` | client sent `since > latestSeq`: client must refetch `/state` |
 | `gap` | `fromSeq`, `toSeq` | balls between `since` and oldest stored ball were pruned |
 | `hb` | `t` | every 15 s heartbeat |
+| `over_scored` | `matchId`, `gameNo`, `innings`, `over`, `runs`, `bucket` | after an over finishes and predictions are scored |
+| `leaderboard` | `matchId`, `top`, `updatedAt` | top-10 cumulative leaderboard after an over is scored |
 
 Client -> server supports `{"type":"ping"}` (server responds `{"type":"pong","t":...}`); any other input is ignored.
 
