@@ -1,0 +1,51 @@
+/**
+ * Typed in-process event bus for non-ball room messages (over_scored, leaderboard).
+ * Keeps non-ball broadcasts out of the ball ring buffer and ready for Day 4 Redis bridging.
+ */
+import { EventEmitter } from 'events';
+import { Bucket } from '../domain/predictions';
+
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  points: number;
+  score: number;
+  predictions: number;
+  correct: number;
+}
+
+export interface OverScoredRoomMessage {
+  type: 'over_scored';
+  matchId: string;
+  gameNo: number;
+  innings: 1 | 2;
+  over: number;
+  runs: number;
+  bucket: Bucket;
+}
+
+export interface LeaderboardRoomMessage {
+  type: 'leaderboard';
+  matchId: string;
+  top: LeaderboardEntry[];
+  updatedAt: string;
+}
+
+export type RoomMessage = OverScoredRoomMessage | LeaderboardRoomMessage;
+
+class RoomEventBus extends EventEmitter {
+  publishRoom(matchId: string, message: RoomMessage): boolean {
+    return this.emit('room', matchId, message);
+  }
+
+  onRoom(listener: (matchId: string, message: RoomMessage) => void): this {
+    return this.on('room', listener);
+  }
+
+  offRoom(listener: (matchId: string, message: RoomMessage) => void): this {
+    return this.off('room', listener);
+  }
+}
+
+export const roomBus = new RoomEventBus();
