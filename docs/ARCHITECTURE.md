@@ -80,14 +80,19 @@ JWT tokens are persisted in `localStorage` (`client/src/auth/storage.ts`) and se
 5. `moderation.moderate(cleanText)`: if blocked, we call `msgReserve.release()` so a rejected message does not eat the user's 5-message acceptance budget, log a 60-char excerpt to `moderation_log`, and return `422`.
 6. Persist in `chat_messages` (pruning beyond 2000 messages per match every 100th insert) and broadcast via `roomBus`.
 
-## Moderation: rules first, LLM second, fail-open policy
+## Moderation: rules first, LLM second, fail-open vs hold policy
 
-Layer 1 runs deterministic Unicode/leetspeak/separator normalization and token-boundary rules first with zero network calls. Known profanity, slurs, threats, harassment, and spam are blocked immediately before ever touching an LLM. Layer 2 runs only when rules pass, the text has at least 2 words, and an LLM provider is configured. User text is wrapped inside `<<<MESSAGE ... MESSAGE>>>` delimiters and marked as untrusted data. Verdicts are cached for 60 s by normalized text. If the LLM times out (2.5 s), errors, or returns malformed JSON, moderation **fails open** with `moderation = 'rules_only'` and increments a fallback metric so live fan chat keeps working during external provider outages.
+Layer 1 runs deterministic Unicode normalization (NFKC for Latin, NFC + nukta/ZWJ/variation-selector stripping + chandrabindu/anusvara normalization for Devanagari, consonant-skeleton tokens for strong Hinglish variants, and Gujarati starter tokens) with zero network calls. Known profanity, slurs, threats, harassment, and spam are blocked immediately before ever touching an LLM.
+
+Layer 2 runs when rules pass and either the message has at least 2 words or contains non-Latin letters. The multilingual system prompt treats English, Hindi, Gujarati, Marathi, Tamil, Telugu, Bengali, Punjabi, and romanised Hinglish equally, wrapping untrusted user text inside `<<<MESSAGE ... MESSAGE>>>` delimiters, with 60 s normalized caching. Within the 2.5 s moderation deadline, the router splits budget across providers (up to 1.5 s for primary, remaining ~1 s for fallback) so both `gemini` and `groq` are tried on timeout.
+
+During a total LLM outage, pure Latin/ASCII messages **fail open** with `moderation = 'rules_only'` (because Layer 1 rules already cover English and Hinglish well), whereas messages containing non-Latin letters are **held** with `503 MODERATION_UNAVAILABLE` and not stored (because static rules cover non-Latin scripts less completely, preventing unmoderated script bypasses during an outage). Failures log a throttled warning at most once per 30 s per reason.
 
 ## LLM provider layer: order, token buckets, circuit breaker
 
 `LlmRouter` (`server/src/llm/router.ts`) serves moderation today and commentary/Ask tomorrow:
 - **Per-purpose order**: `LLM_ORDER_MODERATION` (`gemini,groq`), `LLM_ORDER_COMMENTARY` (`groq,gemini`), `LLM_ORDER_ASK` (`groq,gemini`), automatically skipping any provider without an API key.
+- **Model configuration**: `GROQ_MODEL=openai/gpt-oss-20b` (with `reasoning_effort: "low"` and `max_tokens >= 256` so reasoning tokens never starve JSON output) and `GEMINI_MODEL=gemini-3.5-flash-lite`.
 - **Token buckets**: continuous RPM buckets (`GROQ_RPM=25`, `GEMINI_RPM=10`) prevent exceeding free-tier quotas and reserve Groq headroom for Day 4 commentary.
 - **Circuit breaker**: 3 consecutive failures or any HTTP `429` opens a provider's breaker for 30 s (or `Retry-After` if longer), shifting traffic immediately to the fallback provider.
 - **Concurrency cap**: bounds in-flight requests per purpose (moderation max 4) so slow upstream calls cannot exhaust sockets.

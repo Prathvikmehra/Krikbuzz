@@ -63,6 +63,8 @@ Real-time cricket match centre (Day 2 of 5): PostgreSQL persistence, JWT authent
 - `npm run dev:client`: runs the Vite dev server on `:5173` proxying `/api` and `/ws` to `:3000`
 - `npm test`: runs the server and client Vitest suites sequentially
 - `npm run loadtest`: runs `scripts/loadtest.mjs`
+- `npm run llmcheck`: sends a minimal JSON check to each configured LLM provider and prints `OK`/`FAIL`
+- `npm run modcheck -- "<text>"`: runs the real 2-layer moderation pipeline and prints trace details
 
 ## API Reference
 
@@ -90,8 +92,8 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 
 - **Rate limits (per user ID, never by IP)**: `5` accepted messages per `10 s` and `15` total attempts per `10 s`. Exceeding either returns `429 RATE_LIMITED` with a `Retry-After` header (seconds) and `details.retryAfterMs`. Blocked (`422`) messages release the 5-message acceptance slot.
 - **Moderation layers**:
-  1. **Layer 1 (Rules)**: Unicode NFKC, leetspeak/separator/zero-width normalization, word-boundary profanity/slur matching (Scunthorpe-safe), directed-insult proximity checks, threats, self-harm, and spam links/phones—while allowing normal cricket banter (`"killer yorker"`, `"smashed it"`). Blocks return `422 MESSAGE_BLOCKED` with `details.category` and write a 60-char excerpt to `moderation_log`.
-  2. **Layer 2 (LLM)**: If rules pass, text has `>= 2` words, and an LLM provider is configured, checks with delimited untrusted input and a 60 s normalized cache. If all providers fail or time out (2.5 s), chat fails open with `moderation = 'rules_only'`.
+  1. **Layer 1 (Rules)**: Unicode NFKC/NFC, Devanagari nukta/ZWJ/anusvara normalization, leetspeak/separator/consonant-skeleton normalization, English/Hinglish/Devanagari/Gujarati word-boundary rules, directed-insult proximity checks (Latin + Devanagari + mixed), threats, self-harm, and spam links/phones—while allowing normal cricket banter (`"killer yorker"`, `"smashed it"`). Blocks return `422 MESSAGE_BLOCKED` with `details.category` and write a 60-char excerpt to `moderation_log`.
+  2. **Layer 2 (LLM)**: If rules pass and text has `>= 2` words or non-Latin letters, checks via the multilingual LLM prompt inside a 2.5 s split budget across providers (`gemini` then `groq`) with a 60 s verdict cache. During a total LLM outage, pure Latin/ASCII messages fail open (`rules_only`), while non-Latin messages are held with `503 MODERATION_UNAVAILABLE`.
 
 ## Predictions & Scoring
 
