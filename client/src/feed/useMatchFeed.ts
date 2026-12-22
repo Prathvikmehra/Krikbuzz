@@ -1,0 +1,189 @@
+/**
+ * React hook managing initial /state fetch, WebSocket streaming, resyncs, and shared scoring.
+ * Keeps browser document.title synced with the live score and verifies parity in development.
+ */
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { computeMatchState } from '@domain/score';
+import { BallDto, MatchState } from '@domain/types';
+import { ApiError, fetchMatchState, MatchDetail } from '../api';
+import { dtoToBallInput } from '../format';
+import { ConnectionStatus, MatchSocket } from '../net/socket';
+import { feedReducer, initialFeedState } from './reducer';
+
+export interface UseMatchFeedResult {
+  loading: boolean;
+  error: ApiError | null;
+  match: MatchDetail | null;
+  gameNo: number;
+  battingFirst: string;
+  battingSecond: string;
+  balls: BallDto[];
+  matchState: MatchState | null;
+  status: ConnectionStatus;
+  retry: () => void;
+}
+
+export function useMatchFeed(matchId: string): UseMatchFeedResult {
+  const [feed, dispatch] = useReducer(feedReducer, initialFeedState);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [match, setMatch] = useState<MatchDetail | null>(null);
+  const [teams, setTeams] = useState<{ battingFirst: string; battingSecond: string }>({
+    battingFirst: '',
+    battingSecond: ''
+  });
+  const [status, setStatus] = useState<ConnectionStatus>('connecting');
+  const [resyncNonce, setResyncNonce] = useState(0);
+
+  const lastSeqRef = useRef(0);
+  lastSeqRef.current = feed.lastSeq;
+  const socketRef = useRef<MatchSocket | null>(null);
+
+  const loadSnapshot = useCallback(async (): Promise<boolean> => {
+    setLoading((prev) => (match ? prev : true));
+    setError(null);
+    try {
+      const snap = await fetchMatchState(matchId);
+      setMatch(snap.match);
+      setTeams({
+        battingFirst: snap.battingFirst,
+        battingSecond: snap.battingSecond
+      });
+      dispatch({
+        type: 'init',
+        gameNo: snap.gameNo,
+        gameBalls: snap.gameBalls,
+        latestSeq: snap.latestSeq
+      });
+      lastSeqRef.current = snap.latestSeq;
+      setLoading(false);
+      return true;
+    } catch (err) {
+      const apiErr =
+        err instanceof ApiError ? err : new ApiError(0, 'NETWORK_ERROR', 'Could not reach server');
+      setError(apiErr);
+      setLoading(false);
+      return false;
+    }
+  }, [matchId]);
+
+  useEffect(() => {
+    let active = true;
+    socketRef.current?.dispose();
+    socketRef.current = null;
+    setMatch(null);
+    setLoading(true);
+    setError(null);
+    dispatch({ type: 'init', gameNo: 1, gameBalls: [], latestSeq: 0 });
+    lastSeqRef.current = 0;
+
+    void (async () => {
+      const ok = await loadSnapshot();
+      if (!active || !ok) return;
+
+      const sock = new MatchSocket({
+        matchId,
+        getSince: () => lastSeqRef.current,
+        onBall: (dto) => {
+          dispatch({ type: 'ball', dto });
+        },
+        onNeedsResync: () => {
+          void (async () => {
+            const refreshed = await loadSnapshot();
+            if (refreshed && active) {
+              sock.reconnectNow();
+            }
+          })();
+        },
+        onStatus: (nextStatus) => {
+          if (active) setStatus(nextStatus);
+        }
+      });
+      socketRef.current = sock;
+    })();
+
+    return () => {
+      active = false;
+      socketRef.current?.dispose();
+      socketRef.current = null;
+    };
+  }, [matchId, resyncNonce, loadSnapshot]);
+
+  // If the reducer flagged a sequence gap on a live message, refetch /state and reconnect cleanly.
+  useEffect(() => {
+    if (!feed.needsResync) return;
+    let active = true;
+    void (async () => {
+      const ok = await loadSnapshot();
+      if (ok && active) {
+        socketRef.current?.reconnectNow();
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [feed.needsResync, loadSnapshot]);
+
+  const effectiveTeams = useMemo(() => {
+    if (!match) return teams;
+    if (!match.isSimulated) return teams;
+    return feed.gameNo % 2 === 1
+      ? { battingFirst: match.teamA, battingSecond: match.teamB }
+      : { battingFirst: match.teamB, battingSecond: match.teamA };
+  }, [match, teams, feed.gameNo]);
+
+  const matchState = useMemo<MatchState | null>(() => {
+    if (!match || !effectiveTeams.battingFirst || !effectiveTeams.battingSecond) return null;
+    const computed = computeMatchState(feed.balls.map(dtoToBallInput), {
+      oversLimit: match.oversLimit,
+      ...effectiveTeams
+    });
+
+    if (import.meta.env.DEV && feed.balls.length > 0) {
+      const latestBall = feed.balls[feed.balls.length - 1];
+      const active = computed.innings2 ?? computed.innings1;
+      if (
+        active.runs !== latestBall.score.runs ||
+        active.wickets !== latestBall.score.wickets ||
+        active.overs !== latestBall.score.overs
+      ) {
+        console.warn('Client/server score mismatch detected', {
+          computed: { runs: active.runs, wickets: active.wickets, overs: active.overs },
+          server: latestBall.score
+        });
+      }
+    }
+
+    return computed;
+  }, [match, effectiveTeams, feed.balls]);
+
+  useEffect(() => {
+    if (!match || !matchState) {
+      document.title = 'Krikbuzz Live';
+      return;
+    }
+    if (match.status === 'upcoming') {
+      document.title = `${match.teamA} vs ${match.teamB} · Krikbuzz Live`;
+      return;
+    }
+    const active = matchState.innings2 ?? matchState.innings1;
+    document.title = `${active.runs}/${active.wickets} (${active.overs}) · Krikbuzz Live`;
+  }, [match, matchState]);
+
+  const retry = useCallback(() => {
+    setResyncNonce((n) => n + 1);
+  }, []);
+
+  return {
+    loading,
+    error,
+    match,
+    gameNo: feed.gameNo,
+    battingFirst: effectiveTeams.battingFirst,
+    battingSecond: effectiveTeams.battingSecond,
+    balls: feed.balls,
+    matchState,
+    status,
+    retry
+  };
+}
