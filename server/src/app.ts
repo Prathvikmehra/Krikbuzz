@@ -7,12 +7,13 @@ import path from 'path';
 import express, { Express } from 'express';
 import helmet from 'helmet';
 import { createAuthRouter } from './auth/routes';
+import { ChatRouterDeps, createChatRouter } from './chat/routes';
 import { AppConfig } from './config';
 import { AppError, errorMiddleware } from './http/errors';
 import { createMatchesRouter } from './matches/routes';
 import { createPredictionRouter } from './predictions/routes';
 
-export function createApp(config: AppConfig): Express {
+export function createApp(config: AppConfig, chatDeps: ChatRouterDeps = {}): Express {
   const app = express();
 
   // Render and reverse proxies set X-Forwarded-For; trust the first hop for accurate req.ip.
@@ -49,6 +50,7 @@ export function createApp(config: AppConfig): Express {
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/matches', createMatchesRouter(config));
   app.use('/api/matches', createPredictionRouter(config));
+  app.use('/api/matches', createChatRouter(config, chatDeps));
 
   app.use('/api', (_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'API route not found'));

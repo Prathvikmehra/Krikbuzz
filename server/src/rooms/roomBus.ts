@@ -32,7 +32,17 @@ export interface LeaderboardRoomMessage {
   updatedAt: string;
 }
 
-export type RoomMessage = OverScoredRoomMessage | LeaderboardRoomMessage;
+export interface ChatRoomMessage {
+  type: 'chat';
+  id: number;
+  matchId: string;
+  userId: string;
+  name: string;
+  text: string;
+  createdAt: string;
+}
+
+export type RoomMessage = OverScoredRoomMessage | LeaderboardRoomMessage | ChatRoomMessage;
 
 class RoomEventBus extends EventEmitter {
   publishRoom(matchId: string, message: RoomMessage): boolean {
