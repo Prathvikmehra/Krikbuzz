@@ -10,19 +10,23 @@ import { ballBus } from '../domain/events';
 import { BallDto } from '../domain/types';
 import { logger } from '../logger';
 import { findMatchById } from '../matches/repo';
+import { roomBus, RoomMessage } from '../rooms/roomBus';
 import { MatchHistoryStore } from './history';
-import { RingEntry } from './ring';
 
 const HEARTBEAT_MS = 15_000;
 const STATS_MS = 30_000;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 const MAX_JOIN_QUEUE = 1000;
 
+type QueuedItem =
+  | { kind: 'ball'; seq: number; json: string }
+  | { kind: 'room'; json: string };
+
 interface ClientConn {
   ws: WebSocket;
   matchId: string;
   state: 'JOINING' | 'LIVE';
-  queue: RingEntry[];
+  queue: QueuedItem[];
   isAlive: boolean;
   closed: boolean;
 }
@@ -126,9 +130,13 @@ export async function startHub(
         // Synchronous flush + switch with zero await so no ball interleaves before caught_up.
         let lastSent = latestSeq;
         for (const q of client.queue) {
-          if (q.seq > lastSent) {
+          if (q.kind === 'ball') {
+            if (q.seq > lastSent) {
+              safeSend(client, q.json);
+              lastSent = q.seq;
+            }
+          } else {
             safeSend(client, q.json);
-            lastSent = q.seq;
           }
         }
         client.queue.length = 0;
@@ -179,9 +187,13 @@ export async function startHub(
         return;
       }
       for (const q of client.queue) {
-        if (q.seq > lastSent) {
+        if (q.kind === 'ball') {
+          if (q.seq > lastSent) {
+            safeSend(client, q.json);
+            lastSent = q.seq;
+          }
+        } else {
           safeSend(client, q.json);
-          lastSent = q.seq;
         }
       }
       client.queue.length = 0;
@@ -204,6 +216,24 @@ export async function startHub(
     }
   };
 
+  const enqueueOrSend = (client: ClientConn, item: QueuedItem): void => {
+    if (client.closed) return;
+    if (client.state === 'LIVE') {
+      safeSend(client, item.json);
+    } else {
+      client.queue.push(item);
+      if (client.queue.length > MAX_JOIN_QUEUE) {
+        logger.warn({ matchId: client.matchId }, 'Closing WebSocket due to join queue overflow');
+        removeClient(client);
+        try {
+          client.ws.close(1013, 'Try again later');
+        } catch {
+          client.ws.terminate();
+        }
+      }
+    }
+  };
+
   const onBall = (dto: BallDto): void => {
     const json = JSON.stringify({ ...dto, emittedAt: Date.now() });
     history.onLiveBall(dto, json);
@@ -211,26 +241,25 @@ export async function startHub(
     const room = rooms.get(dto.matchId);
     if (!room) return;
 
+    const item: QueuedItem = { kind: 'ball', seq: dto.seq, json };
     for (const client of Array.from(room)) {
-      if (client.closed) continue;
-      if (client.state === 'LIVE') {
-        safeSend(client, json);
-      } else {
-        client.queue.push({ seq: dto.seq, gameNo: dto.gameNo, json });
-        if (client.queue.length > MAX_JOIN_QUEUE) {
-          logger.warn({ matchId: dto.matchId }, 'Closing WebSocket due to join queue overflow');
-          removeClient(client);
-          try {
-            client.ws.close(1013, 'Try again later');
-          } catch {
-            client.ws.terminate();
-          }
-        }
-      }
+      enqueueOrSend(client, item);
+    }
+  };
+
+  const onRoom = (matchId: string, message: RoomMessage): void => {
+    const room = rooms.get(matchId);
+    if (!room) return;
+
+    // Room events are serialized once and intentionally bypass the ball ring buffer.
+    const item: QueuedItem = { kind: 'room', json: JSON.stringify(message) };
+    for (const client of Array.from(room)) {
+      enqueueOrSend(client, item);
     }
   };
 
   ballBus.onBall(onBall);
+  roomBus.onRoom(onRoom);
 
   const onUpgrade = async (
     req: http.IncomingMessage,
@@ -379,6 +408,7 @@ export async function startHub(
     clearInterval(hbTimer);
     clearInterval(statsTimer);
     ballBus.offBall(onBall);
+    roomBus.offRoom(onRoom);
     server.off('upgrade', onUpgrade);
 
     for (const client of Array.from(allClients)) {

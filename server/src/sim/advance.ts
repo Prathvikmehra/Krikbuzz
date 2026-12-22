@@ -1,19 +1,38 @@
 /**
- * Advances a simulated match by one ball inside a single serializable row-locked transaction.
- * Handles game rollover, old-game pruning, monotonic seq allocation, and post-commit event emission.
+ * Advances a simulated match by one ball inside a single row-locked transaction.
+ * Also scores completed/ended overs atomically, invalidates leaderboard cache, and publishes post-commit events.
  */
 import { withTx } from '../db';
-import { isLegal, totalRuns } from '../domain/ball';
+import { inningsStatus, isLegal, totalRuns } from '../domain/ball';
 import { ballRowToInput, toBallDto } from '../domain/dto';
 import { ballBus } from '../domain/events';
 import { computeMatchState } from '../domain/score';
-import { BallDto, BallRow, MatchRow } from '../domain/types';
+import { BallDto, BallInput, BallRow, MatchRow } from '../domain/types';
 import { AppError } from '../http/errors';
+import { logger } from '../logger';
+import {
+  getLeaderboardData,
+  invalidateLeaderboardCache,
+  ScoredOverSummary,
+  scoreOverPredictionsInTx
+} from '../predictions/repo';
+import { roomBus } from '../rooms/roomBus';
 import { generateBall } from './generator';
 import { battingOrderForGame } from './squads';
 
-export async function advanceMatch(matchId: string, retainGames = 5): Promise<BallDto> {
-  const dto = await withTx(async (client) => {
+type BallPicker = (ctx: {
+  ballInputs: BallInput[];
+  oversLimit: number;
+  battingFirst: string;
+  battingSecond: string;
+}) => BallInput;
+
+async function commitBallAndScore(
+  matchId: string,
+  retainGames: number,
+  pickBall: BallPicker
+): Promise<BallDto> {
+  const { dto, scoredOver } = await withTx(async (client) => {
     const matchRes = await client.query<MatchRow>(
       'SELECT * FROM matches WHERE id = $1 FOR UPDATE',
       [matchId]
@@ -62,11 +81,11 @@ export async function advanceMatch(matchId: string, retainGames = 5): Promise<Ba
       });
     }
 
-    const nextBall = generateBall(
+    const nextBall = pickBall({
       ballInputs,
-      { oversLimit: match.overs_limit, ...order },
-      Math.random
-    );
+      oversLimit: match.overs_limit,
+      ...order
+    });
 
     const prevInnings = nextBall.innings === 1 ? state.innings1 : state.innings2;
     const legal = isLegal(nextBall.extraType);
@@ -119,10 +138,79 @@ export async function advanceMatch(matchId: string, retainGames = 5): Promise<Ba
       ]
     );
 
-    return toBallDto(insertRes.rows[0]);
+    const legalInOver =
+      ballInputs.filter(
+        (b) => b.innings === nextBall.innings && b.over === nextBall.over && isLegal(b.extraType)
+      ).length + (legal ? 1 : 0);
+
+    const target = nextBall.innings === 2 ? state.target ?? undefined : undefined;
+    const newStatus = inningsStatus(
+      innRuns,
+      innWickets,
+      innLegal,
+      match.overs_limit,
+      nextBall.innings,
+      target
+    );
+    const inningsEnded = newStatus !== 'in_progress';
+    const gameComplete = nextBall.innings === 2 && inningsEnded;
+
+    let scored: ScoredOverSummary | null = null;
+    if (legalInOver === 6 || inningsEnded) {
+      scored = await scoreOverPredictionsInTx(client, {
+        matchId,
+        gameNo,
+        innings: nextBall.innings,
+        over: nextBall.over,
+        inningsEnded,
+        gameComplete
+      });
+    }
+
+    return { dto: toBallDto(insertRes.rows[0]), scoredOver: scored };
   });
 
-  // Emit only after the database transaction has safely committed.
+  // Emit and publish only AFTER the database transaction has safely committed.
   ballBus.emitBall(dto);
+
+  if (scoredOver) {
+    invalidateLeaderboardCache(matchId);
+    roomBus.publishRoom(matchId, {
+      type: 'over_scored',
+      ...scoredOver
+    });
+
+    try {
+      const board = await getLeaderboardData(matchId, 10);
+      roomBus.publishRoom(matchId, {
+        type: 'leaderboard',
+        matchId,
+        top: board.leaderboard,
+        updatedAt: board.updatedAt
+      });
+    } catch (err) {
+      logger.warn({ err, matchId }, 'Failed to publish leaderboard room update');
+    }
+  }
+
   return dto;
+}
+
+export async function advanceMatch(
+  matchId: string,
+  retainGames = 5,
+  rng: () => number = Math.random
+): Promise<BallDto> {
+  return commitBallAndScore(matchId, retainGames, ({ ballInputs, oversLimit, battingFirst, battingSecond }) =>
+    generateBall(ballInputs, { oversLimit, battingFirst, battingSecond }, rng)
+  );
+}
+
+// Shared production insert+score entry point for deterministic integration tests.
+export async function insertBallForMatch(
+  matchId: string,
+  ball: BallInput,
+  retainGames = 5
+): Promise<BallDto> {
+  return commitBallAndScore(matchId, retainGames, () => ball);
 }
