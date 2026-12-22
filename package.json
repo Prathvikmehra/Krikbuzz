@@ -9,6 +9,8 @@
     "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",
     "test": "npm --prefix server test && npm --prefix client test",
-    "loadtest": "node scripts/loadtest.mjs"
+    "loadtest": "node scripts/loadtest.mjs",
+    "llmcheck": "npm --prefix server run llmcheck",
+    "modcheck": "npm --prefix server run modcheck --"
   }
 }

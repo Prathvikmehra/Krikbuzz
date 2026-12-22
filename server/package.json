@@ -6,7 +6,9 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "llmcheck": "tsx scripts/llmcheck.ts",
+    "modcheck": "tsx scripts/modcheck.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
