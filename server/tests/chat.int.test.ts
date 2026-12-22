@@ -223,6 +223,18 @@ describe('chat integration', () => {
       );
       expect(dbRow.rows[0].moderation).toBe('rules_only');
 
+      // Non-Latin message is held with 503 MODERATION_UNAVAILABLE when LLM is down and NOT stored
+      const holdRes = await request(app)
+        .post('/api/matches/demo/chat')
+        .set('Authorization', `Bearer ${fan.token}`)
+        .send({ text: 'यह बहुत बढ़िया मैच है' });
+      expect(holdRes.status).toBe(503);
+      expect(holdRes.body.error.code).toBe('MODERATION_UNAVAILABLE');
+      const countRes = await query<{ cnt: string }>(
+        "SELECT COUNT(*) AS cnt FROM chat_messages WHERE match_id = 'demo'"
+      );
+      expect(Number(countRes.rows[0].cnt)).toBe(1);
+
       await new Promise<void>((resolve, reject) => {
         if (received.some((m) => m.type === 'chat')) {
           resolve();

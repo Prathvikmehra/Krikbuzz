@@ -7,8 +7,8 @@ import { FakeProvider } from '../src/llm/fake';
 import { LlmRouter } from '../src/llm/router';
 import { LlmCallError } from '../src/llm/types';
 import { checkModerationRules } from '../src/moderation/blocklist';
-import { normalizeForModeration } from '../src/moderation/normalize';
-import { ModerationService } from '../src/moderation/service';
+import { hasNonLatinLetters, normalizeForModeration } from '../src/moderation/normalize';
+import { MODERATION_SYSTEM_PROMPT, ModerationService } from '../src/moderation/service';
 
 describe('moderation/normalize', () => {
   it('normalizes leetspeak, spaced letters, separators, zero-width chars, and repeated letters', () => {
@@ -27,6 +27,21 @@ describe('moderation/normalize', () => {
 
     const repeated = normalizeForModeration('shiiiiit');
     expect(repeated.tokenSets.some((t) => t.includes('shit'))).toBe(true);
+
+    // Devanagari nukta, chandrabindu/anusvara, and ZWJ stripping
+    const dev = normalizeForModeration('भोस\u200Dड़ीके गाँ\u200Cडू क़');
+    expect(dev.devanagariTokenSets.some((t) => t.includes('भोसडीके'))).toBe(true);
+    expect(dev.devanagariTokenSets.some((t) => t.includes('गांडू'))).toBe(true);
+    expect(dev.devanagariTokenSets.some((t) => t.includes('क'))).toBe(true);
+
+    // Consonant skeleton view
+    const skel = normalizeForModeration('chootiya maadarchod');
+    expect(skel.skeletonTokens).toContain('chty');
+    expect(skel.skeletonTokens).toContain('mdrchd');
+
+    expect(hasNonLatinLetters('🏏🔥🎉')).toBe(false);
+    expect(hasNonLatinLetters('hello world')).toBe(false);
+    expect(hasNonLatinLetters('क्या बात है')).toBe(true);
   });
 });
 
@@ -57,7 +72,32 @@ describe('moderation/rules', () => {
     ['call me at 9876543210', 'spam'],
     ['dm me for free coins', 'spam'],
     ['reach me at spam@example.com', 'spam'],
-    ['aaaaaaaaaaaaaaaaaaaa', 'spam']
+    ['aaaaaaaaaaaaaaaaaaaa', 'spam'],
+    // Devanagari & variant obfuscations
+    ['क्या चूतिया अंपायर है', 'profanity'],
+    ['मादरचोद बॉलर', 'profanity'],
+    ['भोसड़ीके बाहर निकल', 'profanity'],
+    ['भोसडीके क्या कर रहा है', 'profanity'],
+    ['गाँडू फील्डिंग', 'profanity'],
+    ['चू\u200Dति\u200Dया शॉट', 'profanity'],
+    ['च ू ति या टीम', 'profanity'],
+    ['तेरी माँ की जय नहीं', 'profanity'],
+    ['तुझे जान से मार दूंगा', 'threat'],
+    ['तेरे घर आऊंगा आज', 'threat'],
+    ['भंगी टीम', 'slur'],
+    // Directed insults across Devanagari & mixed scripts
+    ['तू गधा है क्या', 'harassment'],
+    ['तुम बिल्कुल बेवकूफ हो', 'harassment'],
+    ['tu गधा hai', 'harassment'],
+    ['तुम idiot हो', 'harassment'],
+    ['@kohli कमीना', 'profanity'],
+    // Hinglish consonant-skeleton variants & SMS abbreviations
+    ['chootiya bowler', 'profanity'],
+    ['maadarchod shot', 'profanity'],
+    ['bhainchod out', 'profanity'],
+    ['haraamkhor umpire', 'profanity'],
+    ['kya bkl hai yaar', 'profanity'],
+    ['ચૂતિયા અમ્પાયર', 'profanity']
   ];
 
   it.each(mustBlock)('MUST-BLOCK: %s (%s)', (text, expectedCategory) => {
@@ -85,7 +125,20 @@ describe('moderation/rules', () => {
     'lush green grass on the pitch',
     'WHAT A MASSIVE SIX BY KALOL KINGS',
     'Kya zabardast match chal raha hai bhai',
-    '🏏🔥🎉'
+    '🏏🔥🎉',
+    // Innocent Hindi, Gujarati, Marathi, and cricket words sharing skeletons/substrings
+    'क्या छक्का मारा भाई',
+    'kya chhakka maara hai',
+    'ganda shot tha par bach gaya',
+    'round the wicket bowling by Neel',
+    'live match channel par dekho',
+    'chutti ke din mast match hai',
+    'bhasad mach gayi stadium me',
+    'Kalol Pune Surat Vadodara fans',
+    'dhokla vada pav chutney aur lassi',
+    'bhai behen mata pita dada sab dekh rahe',
+    'मेरी माँ और भाई भी मैच देख रहे हैं',
+    'आज तो धोकला और लस्सी के साथ मैच मजा आएगा'
   ];
 
   it.each(mustPass)('MUST-PASS: %s', (text) => {
@@ -148,9 +201,52 @@ describe('moderation/service LLM layer', () => {
     expect(r1Cached).toEqual(r1);
     expect(gemini.calls).toHaveLength(1);
 
-    // Malformed JSON on new message -> fails open as rules_only and increments metric
+    // Malformed JSON on new ASCII message -> fails open as rules_only and increments metric
     const r2 = await svc.moderate('Another message after cache miss');
     expect(r2).toEqual({ allowed: true, mode: 'rules_only' });
     expect(svc.rulesOnlyCount).toBe(1);
+  });
+
+  it('sends Devanagari messages missed by rules to LLM with multilingual prompt and holds non-Latin on outage', async () => {
+    const gemini = new FakeProvider('gemini', [
+      new LlmCallError('timeout'),
+      '{"verdict":"block","category":"harassment"}'
+    ]);
+    const groq = new FakeProvider('groq', ['{"verdict":"block","category":"harassment"}']);
+    const router = new LlmRouter({
+      providers: { gemini, groq },
+      rpm: { gemini: 50, groq: 50 },
+      orders: { moderation: ['gemini', 'groq'], commentary: [], ask: [] }
+    });
+    const svc = new ModerationService(router, async () => {});
+
+    // Subtle Devanagari phrase not in static rules falls through gemini failure to groq and blocks
+    const devMsg = 'सब लोग जानते हैं कि तू खेलने लायक नहीं है';
+    const res = await svc.moderate(devMsg);
+    expect(res).toEqual({ allowed: false, layer: 'llm', category: 'harassment' });
+    expect(gemini.calls[0].system).toBe(MODERATION_SYSTEM_PROMPT);
+    expect(gemini.calls[0].system).toContain('Hindi');
+    expect(groq.calls[0].user).toContain(devMsg);
+
+    // Total outage: non-Latin is held (unavailable), ASCII fails open (rules_only)
+    const downRouter = new LlmRouter({
+      providers: {
+        gemini: new FakeProvider('gemini', [new LlmCallError('down', 503)]),
+        groq: new FakeProvider('groq', [new LlmCallError('down', 503)])
+      },
+      rpm: { gemini: 50, groq: 50 },
+      orders: { moderation: ['gemini', 'groq'], commentary: [], ask: [] }
+    });
+    const downSvc = new ModerationService(downRouter, async () => {});
+
+    const nonLatinHeld = await downSvc.moderate('यह मैच बहुत अच्छा चल रहा है');
+    expect(nonLatinHeld).toEqual({
+      allowed: false,
+      layer: 'unavailable',
+      category: 'moderation_unavailable'
+    });
+
+    const asciiPass = await downSvc.moderate('Great bowling today');
+    expect(asciiPass).toEqual({ allowed: true, mode: 'rules_only' });
   });
 });

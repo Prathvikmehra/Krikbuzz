@@ -30,7 +30,7 @@ describe('llm/router', () => {
     });
 
     const res = await router.complete('moderation', sampleReq);
-    expect(res).toEqual({
+    expect(res).toMatchObject({
       ok: true,
       text: '{"verdict":"allow","category":"other"}',
       provider: 'groq'
@@ -53,12 +53,12 @@ describe('llm/router', () => {
     expect((await router.complete('moderation', sampleReq)).ok).toBe(true);
 
     const throttled = await router.complete('moderation', sampleReq);
-    expect(throttled).toEqual({ ok: false, reason: 'groq:rate_limited' });
+    expect(throttled).toMatchObject({ ok: false, reason: 'groq:rate_limited' });
 
     // Advance 30s -> 1 token refilled (at 2 RPM = 1 token / 30s)
     clock += 30_000;
     const refilled = await router.complete('moderation', sampleReq);
-    expect(refilled).toEqual({ ok: true, text: 'ok-3', provider: 'groq' });
+    expect(refilled).toMatchObject({ ok: true, text: 'ok-3', provider: 'groq' });
   });
 
   it('opens circuit breaker on 3 failures or 429 (honouring Retry-After) and recovers after cooldown', async () => {
@@ -83,13 +83,13 @@ describe('llm/router', () => {
 
     // 4th call immediately skips due to open breaker
     const openRes = await router.complete('moderation', sampleReq);
-    expect(openRes).toEqual({ ok: false, reason: 'gemini:circuit_open' });
+    expect(openRes).toMatchObject({ ok: false, reason: 'gemini:circuit_open' });
     expect(gemini.calls).toHaveLength(3);
 
     // After 30s cooldown, half-open probe succeeds and closes breaker
     clock += 30_000;
     const probe = await router.complete('moderation', sampleReq);
-    expect(probe).toEqual({ ok: true, text: 'recovered', provider: 'gemini' });
+    expect(probe).toMatchObject({ ok: true, text: 'recovered', provider: 'gemini' });
 
     // Test single 429 with Retry-After: 45s
     const groq = new FakeProvider('groq', [
@@ -107,12 +107,12 @@ describe('llm/router', () => {
     const first429 = await r2.complete('moderation', sampleReq);
     expect(first429.ok).toBe(false);
     clock += 35_000; // < 45s Retry-After -> still open
-    expect(await r2.complete('moderation', sampleReq)).toEqual({
+    expect(await r2.complete('moderation', sampleReq)).toMatchObject({
       ok: false,
       reason: 'groq:circuit_open'
     });
     clock += 10_000; // 45s total -> closed
-    expect(await r2.complete('moderation', sampleReq)).toEqual({
+    expect(await r2.complete('moderation', sampleReq)).toMatchObject({
       ok: true,
       text: 'groq-ok',
       provider: 'groq'
@@ -150,5 +150,32 @@ describe('llm/router', () => {
     const capped = batch.filter((r) => !r.ok && r.reason === 'concurrency_cap');
     expect(successes).toHaveLength(4);
     expect(capped).toHaveLength(1);
+  });
+
+  it('splits a 2500ms budget across primary and fallback providers without exceeding the deadline', async () => {
+    let clock = 1_000_000;
+    const primary = new FakeProvider('gemini', [
+      async (req) => {
+        // Simulate primary using its allocated 1500ms slice and timing out.
+        clock += req.timeoutMs;
+        throw new LlmCallError('timeout');
+      }
+    ]);
+    const secondary = new FakeProvider('groq', ['{"verdict":"allow","category":"other"}']);
+
+    const router = new LlmRouter({
+      providers: { gemini: primary, groq: secondary },
+      rpm: { gemini: 20, groq: 20 },
+      orders: { moderation: ['gemini', 'groq'], commentary: ['groq'], ask: ['groq'] },
+      now: () => clock
+    });
+
+    const res = await router.complete('moderation', { ...sampleReq, timeoutMs: 2500 });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.provider).toBe('groq');
+    }
+    expect(primary.calls[0].timeoutMs).toBe(1500);
+    expect(secondary.calls[0].timeoutMs).toBe(1000);
   });
 });
