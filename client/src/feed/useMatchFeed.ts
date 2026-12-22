@@ -13,6 +13,7 @@ import {
   MatchSocket,
   OverScoredMessage
 } from '../net/socket';
+import { ChatMessage } from './chatReducer';
 import { feedReducer, initialFeedState } from './reducer';
 
 export interface UseMatchFeedResult {
@@ -27,6 +28,8 @@ export interface UseMatchFeedResult {
   status: ConnectionStatus;
   lastOverScored: (OverScoredMessage & { eventKey: number }) | null;
   liveLeaderboard: LeaderboardMessage | null;
+  incomingChat: ChatMessage | null;
+  caughtUpCount: number;
   retry: () => void;
 }
 
@@ -45,6 +48,8 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     null
   );
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardMessage | null>(null);
+  const [incomingChat, setIncomingChat] = useState<ChatMessage | null>(null);
+  const [caughtUpCount, setCaughtUpCount] = useState(0);
   const overEventCounterRef = useRef(0);
 
   const lastSeqRef = useRef(0);
@@ -106,6 +111,20 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
             setLastOverScored({ ...msg, eventKey: overEventCounterRef.current });
           } else if (msg.type === 'leaderboard') {
             setLiveLeaderboard(msg);
+          } else if (msg.type === 'chat') {
+            setIncomingChat({
+              id: msg.id,
+              matchId: msg.matchId,
+              userId: msg.userId,
+              name: msg.name,
+              text: msg.text,
+              createdAt: msg.createdAt
+            });
+          }
+        },
+        onCaughtUp: () => {
+          if (active) {
+            setCaughtUpCount((c) => c + 1);
           }
         },
         onNeedsResync: () => {
@@ -207,6 +226,8 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     status,
     lastOverScored,
     liveLeaderboard,
+    incomingChat,
+    caughtUpCount,
     retry
   };
 }

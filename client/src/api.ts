@@ -4,6 +4,7 @@
  */
 import { Bucket, PredictionStatus } from '@domain/predictions';
 import { BallDto, MatchState, MatchStatus, UserPublic } from '@domain/types';
+import { ChatMessage } from './feed/chatReducer';
 
 export interface MatchSummary {
   id: string;
@@ -97,7 +98,9 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly code: string,
-    message: string
+    message: string,
+    public readonly retryAfterHeader?: string | null,
+    public readonly details?: { retryAfterMs?: number; category?: string }
   ) {
     super(message);
     this.name = 'ApiError';
@@ -156,12 +159,20 @@ async function fetchJson<T>(
         parsed !== null &&
         'error' in parsed &&
         typeof (parsed as { error?: unknown }).error === 'object'
-          ? (parsed as { error: { code?: string; message?: string } }).error
+          ? (parsed as {
+              error: {
+                code?: string;
+                message?: string;
+                details?: { retryAfterMs?: number; category?: string };
+              };
+            }).error
           : null;
       throw new ApiError(
         res.status,
         errObj?.code ?? 'HTTP_ERROR',
-        errObj?.message ?? `Request failed (${res.status})`
+        errObj?.message ?? `Request failed (${res.status})`,
+        res.headers.get('retry-after'),
+        errObj?.details
       );
     }
 
@@ -248,5 +259,29 @@ export async function fetchLeaderboard(
   return fetchJson<LeaderboardResponse>(
     `/api/matches/${encodeURIComponent(matchId)}/leaderboard?limit=${limit}`,
     { token }
+  );
+}
+
+export async function fetchChatMessages(
+  matchId: string,
+  opts: { since?: number; limit?: number } = {}
+): Promise<{ messages: ChatMessage[]; latestId: number }> {
+  const params = new URLSearchParams();
+  if (opts.since !== undefined) params.set('since', String(opts.since));
+  if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+  const qs = params.toString();
+  return fetchJson<{ messages: ChatMessage[]; latestId: number }>(
+    `/api/matches/${encodeURIComponent(matchId)}/chat${qs ? `?${qs}` : ''}`
+  );
+}
+
+export async function sendChatMessage(
+  matchId: string,
+  token: string,
+  text: string
+): Promise<{ message: ChatMessage }> {
+  return fetchJson<{ message: ChatMessage }>(
+    `/api/matches/${encodeURIComponent(matchId)}/chat`,
+    { method: 'POST', token, body: { text } }
   );
 }

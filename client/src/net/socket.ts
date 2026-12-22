@@ -5,6 +5,7 @@
 import { Bucket } from '@domain/predictions';
 import { BallDto } from '@domain/types';
 import { LeaderboardEntry } from '../api';
+import { ChatMessage } from '../feed/chatReducer';
 import { nextBackoffDelay, STABLE_CONNECTION_MS } from './backoff';
 
 export type ConnectionStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
@@ -26,7 +27,11 @@ export interface LeaderboardMessage {
   updatedAt: string;
 }
 
-export type RoomIncomingMessage = OverScoredMessage | LeaderboardMessage;
+export interface ChatRoomEvent extends ChatMessage {
+  type: 'chat';
+}
+
+export type RoomIncomingMessage = OverScoredMessage | LeaderboardMessage | ChatRoomEvent;
 
 export type WsIncomingMessage =
   | { type: 'hello'; matchId: string; gameNo: number; latestSeq: number; serverTime: number }
@@ -43,6 +48,7 @@ export interface MatchSocketOptions {
   getSince: () => number;
   onBall: (dto: BallDto) => void;
   onRoomMessage?: (msg: RoomIncomingMessage) => void;
+  onCaughtUp?: () => void;
   onNeedsResync: () => void;
   onStatus: (status: ConnectionStatus) => void;
 }
@@ -157,6 +163,7 @@ export class MatchSocket {
           case 'caught_up':
             this.hasConnectedOnce = true;
             this.opts.onStatus('live');
+            this.opts.onCaughtUp?.();
             break;
           case 'reset':
           case 'gap':
@@ -164,6 +171,7 @@ export class MatchSocket {
             break;
           case 'over_scored':
           case 'leaderboard':
+          case 'chat':
             this.opts.onRoomMessage?.(msg);
             break;
           case 'hello':

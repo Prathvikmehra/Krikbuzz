@@ -12,6 +12,7 @@ interface LiveAnnouncerProps {
   battingFirst: string;
   battingSecond: string;
   scoredPrediction?: PredictionItem | null;
+  chatAnnouncement?: { text: string; key: number } | null;
 }
 
 export function LiveAnnouncer({
@@ -19,11 +20,13 @@ export function LiveAnnouncer({
   matchState,
   battingFirst,
   battingSecond,
-  scoredPrediction
+  scoredPrediction,
+  chatAnnouncement
 }: LiveAnnouncerProps) {
   const [message, setMessage] = useState('');
   const lastSeqRef = useRef<number | null>(null);
   const lastAnnouncedPredIdRef = useRef<number | null>(null);
+  const lastChatKeyRef = useRef<number>(0);
 
   useEffect(() => {
     if (!matchState || balls.length === 0) {
@@ -87,6 +90,13 @@ export function LiveAnnouncer({
       );
     }
   }, [scoredPrediction]);
+
+  useEffect(() => {
+    if (chatAnnouncement && chatAnnouncement.key !== lastChatKeyRef.current) {
+      lastChatKeyRef.current = chatAnnouncement.key;
+      setMessage(chatAnnouncement.text);
+    }
+  }, [chatAnnouncement]);
 
   return (
     <div className="sr-only" aria-live="polite" aria-atomic="true">

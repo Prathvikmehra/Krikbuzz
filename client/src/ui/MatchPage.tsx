@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthContext';
 import { UseMatchFeedResult } from '../feed/useMatchFeed';
 import { formatStartTime } from '../format';
 import { CrewCard } from './CrewCard';
+import { ChatTab } from './ChatTab';
 import { ErrorState } from './ErrorState';
 import { Feed } from './Feed';
 import { LeaderboardTab } from './LeaderboardTab';
@@ -36,15 +37,27 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
     matchState,
     lastOverScored,
     liveLeaderboard,
+    incomingChat,
+    caughtUpCount,
     retry
   } = feed;
   const { token } = useAuth();
   const [activeTab, setActiveTab] = useState<MatchTab>('live');
   const [scoredPrediction, setScoredPrediction] = useState<PredictionItem | null>(null);
+  const [chatAnnouncement, setChatAnnouncement] = useState<{ text: string; key: number } | null>(
+    null
+  );
 
   const handleScoredPrediction = useCallback((pred: PredictionItem) => {
     setScoredPrediction(pred);
   }, []);
+
+  const handleChatAnnouncement = useCallback(
+    (text: 'Message sent' | 'Message blocked' | 'Slow down') => {
+      setChatAnnouncement((prev) => ({ text, key: (prev?.key ?? 0) + 1 }));
+    },
+    []
+  );
 
   // Refresh user predictions on over_scored even when viewing another tab so LiveAnnouncer stays accurate.
   useEffect(() => {
@@ -179,12 +192,29 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
             ) : null}
           </div>
 
+          <div
+            id="panel-chat"
+            role="tabpanel"
+            aria-labelledby="tab-chat"
+            hidden={activeTab !== 'chat'}
+          >
+            {activeTab === 'chat' ? (
+              <ChatTab
+                matchId={match.id}
+                incomingChat={incomingChat}
+                caughtUpCount={caughtUpCount}
+                onChatAnnouncement={handleChatAnnouncement}
+              />
+            ) : null}
+          </div>
+
           <LiveAnnouncer
             balls={balls}
             matchState={matchState}
             battingFirst={battingFirst}
             battingSecond={battingSecond}
             scoredPrediction={scoredPrediction}
+            chatAnnouncement={chatAnnouncement}
           />
         </>
       )}
