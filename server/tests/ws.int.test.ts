@@ -10,8 +10,8 @@ import { createApp } from '../src/app';
 import { AppConfig } from '../src/config';
 import { query } from '../src/db';
 import { ballBus } from '../src/domain/events';
-import { BallDto } from '../src/domain/types';
-import { advanceMatch } from '../src/sim/advance';
+import { BallDto, BallInput } from '../src/domain/types';
+import { advanceMatch, insertBallForMatch } from '../src/sim/advance';
 import { startHub, WsHubController } from '../src/ws/hub';
 import { resetTestDb, setupTestDb, teardownTestDb } from './helpers/dbTest';
 
@@ -312,6 +312,61 @@ describe('ws/hub integration', () => {
         Array.from({ length: finalSeq }, (_, i) => i + 1)
       );
       healthy.ws.close();
+    } finally {
+      await cleanupServer();
+    }
+  });
+
+  it('broadcasts over_scored and leaderboard messages without any seq field when an over finishes', async () => {
+    try {
+      const client = await connectWs('/ws?matchId=demo&since=0');
+      await client.waitFor((msgs) => msgs.some((m) => m.type === 'caught_up'));
+
+      const baseBall: BallInput = {
+        innings: 1,
+        over: 1,
+        delivery: 1,
+        batter: 'Aarav Patel',
+        nonStriker: 'Devansh Shah',
+        bowler: 'Meet Pandya',
+        runsBat: 2,
+        extraType: null,
+        extraRuns: 0,
+        wicket: false,
+        wicketKind: null,
+        playerOut: null
+      };
+
+      for (let d = 1; d <= 6; d++) {
+        await insertBallForMatch('demo', { ...baseBall, delivery: d });
+      }
+
+      await client.waitFor(
+        (msgs) =>
+          msgs.some((m) => m.type === 'over_scored') &&
+          msgs.some((m) => m.type === 'leaderboard')
+      );
+
+      const overScored = client.messages.find((m) => m.type === 'over_scored')!;
+      const leaderboard = client.messages.find((m) => m.type === 'leaderboard')!;
+
+      expect(overScored).toMatchObject({
+        type: 'over_scored',
+        matchId: 'demo',
+        gameNo: 1,
+        innings: 1,
+        over: 1,
+        runs: 12,
+        bucket: '11+'
+      });
+      expect('seq' in overScored).toBe(false);
+      expect(leaderboard).toMatchObject({
+        type: 'leaderboard',
+        matchId: 'demo'
+      });
+      expect('seq' in leaderboard).toBe(false);
+
+      client.ws.close();
     } finally {
       await cleanupServer();
     }
