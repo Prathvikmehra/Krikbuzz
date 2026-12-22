@@ -49,6 +49,40 @@ export function requireAuth(jwtSecret: string) {
   };
 }
 
+export function optionalAuth(jwtSecret: string) {
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const header = req.headers.authorization;
+      if (!header || !header.startsWith('Bearer ')) {
+        next();
+        return;
+      }
+      const token = header.slice('Bearer '.length).trim();
+      if (!token) {
+        next();
+        return;
+      }
+
+      const payload = verifyToken(token, jwtSecret);
+      if (!payload) {
+        next();
+        return;
+      }
+
+      const userRes = await query<UserPublic>(
+        'SELECT id, email, name, role FROM users WHERE id = $1',
+        [payload.sub]
+      );
+      if (userRes.rows.length > 0) {
+        req.user = userRes.rows[0];
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
 export function requireRole(role: UserRole) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     if (!req.user) {
