@@ -27,3 +27,27 @@ Multiple instances can boot against the same database, but only one should run t
 - Bowler runs conceded include `runsBat` plus `wide` and `noball` extras, never `bye` or `legbye`.
 - Bowler wickets exclude `runout`.
 - An innings ends at `10` wickets (`all_out`), `oversLimit * 6` legal balls (`overs_done`), or in innings 2 when `runs >= target` (`target_reached`). Supplying any ball after an innings ends throws an error.
+
+## Realtime fan-out
+
+The WebSocket hub (`server/src/ws/hub.ts`) subscribes solely to the in-process `ballBus` (so Day 4 Redis pub/sub messages can feed into the exact same bus). When a ball commits, the hub serializes `{ ...dto, emittedAt }` to JSON **once**, appends it to the match's in-memory `RingBuffer`, and writes that single string to every `LIVE` socket in the match room with zero database queries. `perMessageDeflate` is disabled so fan-out never burns per-socket zlib CPU, and any slow socket whose `bufferedAmount` exceeds 1 MB is terminated so it cannot stall healthy fans.
+
+## Reconnect without gaps or duplicates
+
+Every connecting socket follows a strict 6-step handshake:
+1. Enter the match room in `JOINING` state with an empty per-socket queue **before** reading the database—this subscribe-before-replay ordering closes the race window where a live ball commits while history is being fetched.
+2. Read the fresh match row and send `hello`.
+3. If `since > latestSeq`, send `reset`; otherwise fetch `since + 1..` via `getBallsSince` (served from RAM if contiguous in the ring buffer, or from PostgreSQL otherwise), emitting `gap` first if pruned history was skipped, and track `lastSent`.
+4. Any live balls arriving on `ballBus` while `JOINING` are appended to the socket's bounded queue (capped at 1000).
+5. In one synchronous block (no `await`), flush queued balls with `seq > lastSent`, send `caught_up`, and switch the socket to `LIVE`.
+6. Abort cleanly and remove the socket if it closes at any point during replay.
+
+## Why the client reuses the server's scoring code
+
+Vite aliases `@domain` directly to `server/src/domain` (`types.ts`, `ball.ts`, `score.ts`), which has zero Node or `pg` imports. Sending raw `BallDto` deliveries over WebSocket and recomputing `computeMatchState` locally means only ~400 bytes move per ball instead of the entire batting/bowling scorecard, and guarantees the client scoreboard, extras, fall of wickets, and result banner can never disagree with the server.
+
+## What breaks first at 100,000 fans
+
+1. **One Node process writing the same bytes to 100k sockets**: we serialize each ball once, disable per-message compression, and send the exact same string to every socket; on Day 4, fan-out shards across multiple Node instances connected via Redis pub/sub.
+2. **Reconnect thundering herd**: after a brief network blip or server restart, thousands of clients reconnect simultaneously; the server absorbs replay bursts from the in-memory `RingBuffer` instead of hitting PostgreSQL, while clients spread reconnects using full-jitter exponential backoff.
+3. **LLM rate limits (Day 4)**: AI commentary generation cannot sit on the critical delivery path or match the fan-out rate; it must be decoupled with queues, strict timeouts, and deterministic template fallbacks so balls still stream even when the LLM throttles.

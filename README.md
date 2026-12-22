@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Real-time cricket match centre backend (Day 1 of 5): PostgreSQL persistence, JWT authentication & role-based access, deterministic cricket scoring engine, leader-elected live ball simulator, and REST API.
+Real-time cricket match centre (Day 2 of 5): PostgreSQL persistence, JWT authentication & role-based access, deterministic cricket scoring engine, leader-elected live ball simulator, native WebSocket hub with gap-free replay, and a mobile-first React 18 web client.
 
 ## Quick Start
 
@@ -10,15 +10,20 @@ Real-time cricket match centre backend (Day 1 of 5): PostgreSQL persistence, JWT
    # Fill in DATABASE_URL, TEST_DATABASE_URL, JWT_SECRET (>=32 chars), ADMIN_EMAIL, ADMIN_PASSWORD
    npm run build
    ```
-2. Start the server (runs migrations, seeds `demo` + upcoming matches + admin, starts simulator):
+2. Start the server (serves the built React client, runs migrations, seeds matches + admin, starts simulator and WebSocket hub):
    ```bash
-   npm run dev
+   npm start
    ```
-3. Run tests:
+3. For local development in two terminals:
+   ```bash
+   npm run dev:server
+   npm run dev:client
+   ```
+4. Run all tests (server + client):
    ```bash
    npm test
    ```
-4. Run the end-to-end smoke check against a running server:
+5. Run the smoke check against a running server:
    ```bash
    BASE_URL=http://localhost:3000 ADMIN_EMAIL=admin@krikbuzz.local ADMIN_PASSWORD=your-admin-password node scripts/smoke.mjs
    ```
@@ -38,13 +43,17 @@ Real-time cricket match centre backend (Day 1 of 5): PostgreSQL persistence, JWT
 | `SIM_OVERS` | No | `10` | Overs per innings for the live simulated match |
 | `SIM_AUTOSTART` | No | `true` | Automatically start the simulator loop on boot |
 | `RETAIN_GAMES` | No | `5` | Number of most recent games retained per simulated match |
+| `WS_MAX_CONNECTIONS` | No | `5000` | Maximum concurrent WebSocket connections before `503` |
+| `WS_RING_SIZE` | No | `500` | Per-match in-memory ball ring buffer capacity |
 
 ## Root Scripts
 
-- `npm run build`: installs server dependencies cleanly and compiles TypeScript (`server/dist/`)
+- `npm run build`: installs & builds `server/` and `client/` (`client/` builds into `server/public/`)
 - `npm start`: runs the compiled server (`node server/dist/index.js`)
-- `npm run dev`: runs the TypeScript server with `tsx watch`
-- `npm test`: runs the Vitest unit and integration test suites sequentially
+- `npm run dev:server`: runs the backend with `tsx watch`
+- `npm run dev:client`: runs the Vite dev server on `:5173` proxying `/api` and `/ws` to `:3000`
+- `npm test`: runs the server and client Vitest suites sequentially
+- `npm run loadtest`: runs `scripts/loadtest.mjs`
 
 ## API Reference
 
@@ -58,9 +67,44 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | `GET /api/auth/me` | Bearer | — | `200 { "user": { "id", "email", "name", "role" } }` |
 | `GET /api/matches` | Public | — | `200 { "matches": [{ "id": "demo", "status": "live", "score": { ... } }] }` |
 | `GET /api/matches/:id` | Public | — | `200 { "match": { ... }, "state": { "innings1": ..., "innings2": ... } }` |
-| `GET /api/matches/:id/state` | Public | — | `200 { "match", "gameNo", "state", "recentBalls": [...], "latestSeq" }` |
+| `GET /api/matches/:id/state` | Public | — | `200 { "match", "gameNo", "battingFirst", "battingSecond", "state", "recentBalls", "gameBalls", "latestSeq" }` |
 | `GET /api/matches/:id/balls` | Public | `?since=0&limit=1000` | `200 { "balls": [...], "latestSeq": 42, "oldestSeq": 1, "hasMore": false }` |
 | `POST /api/matches/:id/simulate` | Admin | `{ "action": "tick" \| "start" \| "stop" \| "reset" }` | `200 { "ok": true, "action": "tick", "latestSeq": 43 }` |
+
+## WebSocket protocol
+
+URL: `ws(s)://<host>/ws?matchId=<id>&since=<seq>` (`since` optional). Access is anonymous and read-only; no cookies or auth tokens are read during upgrade, so cross-site WebSocket hijacking cannot expose private data or mutate state.
+
+Only `type: "ball"` messages contain a `seq` field so clients scanning for `seq` never misread control frames.
+
+| type | fields | when |
+| --- | --- | --- |
+| `hello` | `matchId`, `gameNo`, `latestSeq`, `serverTime` | first message after connect |
+| `ball` | Day 1 `BallDto` + `emittedAt` (server ms epoch) | every ball: replayed and live |
+| `caught_up` | `latestSeq` | after replay is flushed; from now on only live balls |
+| `reset` | `latestSeq` | client sent `since > latestSeq`: client must refetch `/state` |
+| `gap` | `fromSeq`, `toSeq` | balls between `since` and oldest stored ball were pruned |
+| `hb` | `t` | every 15 s heartbeat |
+
+Client -> server supports `{"type":"ping"}` (server responds `{"type":"pong","t":...}`); any other input is ignored.
+
+Reconnect algorithm:
+1. Fetch `GET /api/matches/:id/state` (8s timeout) to load `gameBalls` and `lastSeq`.
+2. Open `/ws?matchId=:id&since=<lastSeq>` and discard duplicate balls with `seq <= lastSeq`.
+3. On `reset` or `gap` (or any live ball with `seq > lastSeq + 1`), refetch `/state` and reconnect.
+4. On disconnect, wait with full-jitter exponential backoff (`random(0, min(15000, 500 * 2^attempt))`), resetting attempts after 10s connected.
+5. Close and reconnect if the 35s silence watchdog fires without any ball or `hb` frame.
+6. Reconnect immediately when `visibilitychange` returns to `visible` or the browser fires `online`.
+
+## How to run the load test
+
+Start the server (`npm run build && npm start`) and run:
+
+```bash
+BASE_URL=http://localhost:3000 CLIENTS=50 DURATION=60 node scripts/loadtest.mjs --check-latency
+```
+
+Omit `--check-latency` when testing against a remote host whose clock is not synchronized with your machine.
 
 ## Judge access
 
@@ -68,4 +112,4 @@ Demo admin: <<fill in before submission>>
 
 ## Seq and Replay Design
 
-Every ball gets a monotonically increasing `seq` allocated from `matches.last_seq` inside the same database transaction that inserts the ball. `seq` is never reset or reused across game rollovers or old-game pruning. Clients track the highest `seq` they have seen and call `GET /api/matches/:id/balls?since=<seq>` after any disconnect to receive every missed ball in exact commit order. `oldestSeq` tells clients whether older history has already been pruned so they can fall back to `/state` if needed.
+Every ball gets a monotonically increasing `seq` allocated from `matches.last_seq` inside the same database transaction that inserts the ball. `seq` is never reset or reused across game rollovers or old-game pruning. Clients track the highest `seq` they have seen and pass `since=<seq>` on `/ws` or `/api/matches/:id/balls` after any disconnect to receive every missed ball in exact commit order. `oldestSeq` and WebSocket `gap`/`reset` frames tell clients when history was pruned or reset so they can fall back to `/state`.
