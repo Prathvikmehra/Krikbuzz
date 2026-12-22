@@ -39,7 +39,9 @@ const envSchema = z
     SIM_INTERVAL_MS: z.coerce.number().int().min(100).default(2500),
     SIM_OVERS: z.coerce.number().int().min(1).max(50).default(10),
     SIM_AUTOSTART: boolString.default(true),
-    RETAIN_GAMES: z.coerce.number().int().min(1).default(5)
+    RETAIN_GAMES: z.coerce.number().int().min(1).default(5),
+    WS_MAX_CONNECTIONS: z.coerce.number().int().min(1).default(5000),
+    WS_RING_SIZE: z.coerce.number().int().min(1).default(500)
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {
