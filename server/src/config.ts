@@ -41,7 +41,27 @@ const envSchema = z
     SIM_AUTOSTART: boolString.default(true),
     RETAIN_GAMES: z.coerce.number().int().min(1).default(5),
     WS_MAX_CONNECTIONS: z.coerce.number().int().min(1).default(5000),
-    WS_RING_SIZE: z.coerce.number().int().min(1).default(500)
+    WS_RING_SIZE: z.coerce.number().int().min(1).default(500),
+    GROQ_API_KEY: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
+    GEMINI_API_KEY: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
+    // Groq free-tier compact MoE model (console.groq.com/docs/models).
+    GROQ_MODEL: z.string().trim().min(1).default('openai/gpt-oss-20b'),
+    // Gemini Flash-Lite model replacing deprecated gemini-2.5-flash (ai.google.dev/gemini-api/docs/models).
+    GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
+    // Conservative free-tier RPM caps leaving headroom for Day 4 commentary (24 RPM at 2.5s/ball).
+    GROQ_RPM: z.coerce.number().int().min(1).default(25),
+    GEMINI_RPM: z.coerce.number().int().min(1).default(10),
+    LLM_ORDER_MODERATION: z.string().trim().default('gemini,groq'),
+    LLM_ORDER_COMMENTARY: z.string().trim().default('groq,gemini'),
+    LLM_ORDER_ASK: z.string().trim().default('groq,gemini')
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {
