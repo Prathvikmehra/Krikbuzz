@@ -25,7 +25,8 @@ export class LlmCallError extends Error {
   constructor(
     message: string,
     public readonly status?: number,
-    public readonly retryAfterMs?: number
+    public readonly retryAfterMs?: number,
+    public readonly responseBody?: string
   ) {
     super(message);
     this.name = 'LlmCallError';

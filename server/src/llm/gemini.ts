@@ -45,7 +45,8 @@ export class GeminiProvider implements LlmProvider {
 
       if (!res.ok) {
         const retryAfterMs = parseRetryAfterHeader(res.headers.get('retry-after'));
-        throw new LlmCallError(`Gemini HTTP ${res.status}`, res.status, retryAfterMs);
+        const errText = (await res.text().catch(() => '')).slice(0, 200);
+        throw new LlmCallError(`Gemini HTTP ${res.status}`, res.status, retryAfterMs, errText);
       }
 
       const data = (await res.json()) as {

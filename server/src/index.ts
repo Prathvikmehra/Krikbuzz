@@ -5,6 +5,7 @@
 import { createApp } from './app';
 import { loadConfig } from './config';
 import { closeDb, initDb } from './db';
+import { describeLlmConfig } from './llm/router';
 import { logger } from './logger';
 import { runMigrations } from './migrate';
 import { seedDatabase } from './seed';
@@ -18,6 +19,7 @@ async function main(): Promise<void> {
   await seedDatabase(config);
 
   const app = createApp(config);
+  logger.info(describeLlmConfig(config), 'LLM provider configuration');
   const server = app.listen(config.PORT, () => {
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Krikbuzz server listening');
   });

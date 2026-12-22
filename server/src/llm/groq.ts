@@ -17,15 +17,20 @@ export class GroqProvider implements LlmProvider {
     const timer = setTimeout(() => controller.abort(), req.timeoutMs);
 
     try {
+      const isGptOss = this.model.includes('gpt-oss');
       const body: Record<string, unknown> = {
         model: this.model,
         messages: [
           { role: 'system', content: req.system },
           { role: 'user', content: req.user }
         ],
-        max_tokens: req.maxTokens,
+        // gpt-oss models consume max_tokens for internal reasoning before emitting content.
+        max_tokens: isGptOss ? Math.max(req.maxTokens, 256) : req.maxTokens,
         temperature: 0
       };
+      if (isGptOss) {
+        body.reasoning_effort = 'low';
+      }
       if (req.json) {
         body.response_format = { type: 'json_object' };
       }
@@ -42,7 +47,8 @@ export class GroqProvider implements LlmProvider {
 
       if (!res.ok) {
         const retryAfterMs = parseRetryAfterHeader(res.headers.get('retry-after'));
-        throw new LlmCallError(`Groq HTTP ${res.status}`, res.status, retryAfterMs);
+        const errText = (await res.text().catch(() => '')).slice(0, 200);
+        throw new LlmCallError(`Groq HTTP ${res.status}`, res.status, retryAfterMs, errText);
       }
 
       const data = (await res.json()) as {
