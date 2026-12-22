@@ -2,10 +2,31 @@
  * Resilient WebSocket connection manager with full-jitter backoff, 35s watchdog, and mobile wakeups.
  * Connects with ?since=<lastSeq> and notifies the feed hook on reset, gap, or status transitions.
  */
+import { Bucket } from '@domain/predictions';
 import { BallDto } from '@domain/types';
+import { LeaderboardEntry } from '../api';
 import { nextBackoffDelay, STABLE_CONNECTION_MS } from './backoff';
 
 export type ConnectionStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
+
+export interface OverScoredMessage {
+  type: 'over_scored';
+  matchId: string;
+  gameNo: number;
+  innings: 1 | 2;
+  over: number;
+  runs: number;
+  bucket: Bucket;
+}
+
+export interface LeaderboardMessage {
+  type: 'leaderboard';
+  matchId: string;
+  top: LeaderboardEntry[];
+  updatedAt: string;
+}
+
+export type RoomIncomingMessage = OverScoredMessage | LeaderboardMessage;
 
 export type WsIncomingMessage =
   | { type: 'hello'; matchId: string; gameNo: number; latestSeq: number; serverTime: number }
@@ -14,12 +35,14 @@ export type WsIncomingMessage =
   | { type: 'reset'; latestSeq: number }
   | { type: 'gap'; fromSeq: number; toSeq: number }
   | { type: 'hb'; t: number }
-  | { type: 'pong'; t: number };
+  | { type: 'pong'; t: number }
+  | RoomIncomingMessage;
 
 export interface MatchSocketOptions {
   matchId: string;
   getSince: () => number;
   onBall: (dto: BallDto) => void;
+  onRoomMessage?: (msg: RoomIncomingMessage) => void;
   onNeedsResync: () => void;
   onStatus: (status: ConnectionStatus) => void;
 }
@@ -139,9 +162,14 @@ export class MatchSocket {
           case 'gap':
             this.opts.onNeedsResync();
             break;
+          case 'over_scored':
+          case 'leaderboard':
+            this.opts.onRoomMessage?.(msg);
+            break;
           case 'hello':
           case 'hb':
           case 'pong':
+          default:
             break;
         }
       } catch {

@@ -7,7 +7,12 @@ import { computeMatchState } from '@domain/score';
 import { BallDto, MatchState } from '@domain/types';
 import { ApiError, fetchMatchState, MatchDetail } from '../api';
 import { dtoToBallInput } from '../format';
-import { ConnectionStatus, MatchSocket } from '../net/socket';
+import {
+  ConnectionStatus,
+  LeaderboardMessage,
+  MatchSocket,
+  OverScoredMessage
+} from '../net/socket';
 import { feedReducer, initialFeedState } from './reducer';
 
 export interface UseMatchFeedResult {
@@ -20,6 +25,8 @@ export interface UseMatchFeedResult {
   balls: BallDto[];
   matchState: MatchState | null;
   status: ConnectionStatus;
+  lastOverScored: (OverScoredMessage & { eventKey: number }) | null;
+  liveLeaderboard: LeaderboardMessage | null;
   retry: () => void;
 }
 
@@ -34,6 +41,11 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
   });
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [resyncNonce, setResyncNonce] = useState(0);
+  const [lastOverScored, setLastOverScored] = useState<(OverScoredMessage & { eventKey: number }) | null>(
+    null
+  );
+  const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardMessage | null>(null);
+  const overEventCounterRef = useRef(0);
 
   const lastSeqRef = useRef(0);
   lastSeqRef.current = feed.lastSeq;
@@ -86,6 +98,15 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
         getSince: () => lastSeqRef.current,
         onBall: (dto) => {
           dispatch({ type: 'ball', dto });
+        },
+        onRoomMessage: (msg) => {
+          if (!active) return;
+          if (msg.type === 'over_scored') {
+            overEventCounterRef.current += 1;
+            setLastOverScored({ ...msg, eventKey: overEventCounterRef.current });
+          } else if (msg.type === 'leaderboard') {
+            setLiveLeaderboard(msg);
+          }
         },
         onNeedsResync: () => {
           void (async () => {
@@ -184,6 +205,8 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     balls: feed.balls,
     matchState,
     status,
+    lastOverScored,
+    liveLeaderboard,
     retry
   };
 }
