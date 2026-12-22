@@ -194,6 +194,19 @@ describe('Match and balls endpoints', () => {
     expect(stateRes.status).toBe(200);
     expect(stateRes.body.latestSeq).toBe(6);
     expect(stateRes.body.recentBalls).toHaveLength(6);
+    expect(stateRes.body.gameBalls).toHaveLength(6);
+    expect(stateRes.body.battingFirst).toBe('Kalol Kings');
+    expect(stateRes.body.battingSecond).toBe('Surat Strikers');
+
+    const spaRes = await request(app)
+      .get('/match/demo')
+      .set('Accept', 'text/html');
+    expect(spaRes.status).toBe(200);
+    expect(spaRes.headers['content-type']).toContain('text/html');
+
+    const unknownApiRes = await request(app).get('/api/unknown');
+    expect(unknownApiRes.status).toBe(404);
+    expect(unknownApiRes.body.error.code).toBe('NOT_FOUND');
 
     const sinceRes = await request(app).get('/api/matches/demo/balls?since=3');
     expect(sinceRes.status).toBe(200);

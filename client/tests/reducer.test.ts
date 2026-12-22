@@ -1,0 +1,88 @@
+/**
+ * Unit tests for the client ball-feed reducer: dedupe, gap resync flag, rollover, and ordering.
+ */
+import { describe, expect, it } from 'vitest';
+import { BallDto } from '@domain/types';
+import { feedReducer, initialFeedState } from '../src/feed/reducer';
+
+function makeDto(overrides: Partial<BallDto> = {}): BallDto {
+  return {
+    type: 'ball',
+    seq: 1,
+    matchId: 'demo',
+    gameNo: 1,
+    innings: 1,
+    over: 1,
+    delivery: 1,
+    legal: true,
+    batter: 'Aarav Patel',
+    nonStriker: 'Devansh Shah',
+    bowler: 'Meet Pandya',
+    runsBat: 1,
+    extraType: null,
+    extraRuns: 0,
+    totalRuns: 1,
+    wicket: false,
+    wicketKind: null,
+    playerOut: null,
+    commentary: null,
+    ts: '2026-12-22T00:00:00.000Z',
+    score: { runs: 1, wickets: 0, legalBalls: 1, overs: '0.1', runRate: 6 },
+    ...overrides
+  };
+}
+
+describe('feedReducer', () => {
+  it('initializes, appends contiguous balls, and deduplicates old seqs', () => {
+    let state = feedReducer(initialFeedState, {
+      type: 'init',
+      gameNo: 1,
+      gameBalls: [makeDto({ seq: 1 }), makeDto({ seq: 2, delivery: 2 })],
+      latestSeq: 2
+    });
+    expect(state.lastSeq).toBe(2);
+    expect(state.balls).toHaveLength(2);
+
+    // Duplicate seq <= lastSeq is ignored
+    state = feedReducer(state, { type: 'ball', dto: makeDto({ seq: 2 }) });
+    expect(state.balls).toHaveLength(2);
+
+    // Next contiguous ball appends
+    state = feedReducer(state, { type: 'ball', dto: makeDto({ seq: 3, delivery: 3 }) });
+    expect(state.lastSeq).toBe(3);
+    expect(state.balls.map((b) => b.seq)).toEqual([1, 2, 3]);
+    expect(state.needsResync).toBe(false);
+  });
+
+  it('flags needsResync without applying when a sequence gap is detected', () => {
+    const state = feedReducer(initialFeedState, {
+      type: 'init',
+      gameNo: 1,
+      gameBalls: [makeDto({ seq: 1 }), makeDto({ seq: 2, delivery: 2 })],
+      latestSeq: 2
+    });
+
+    const gapped = feedReducer(state, { type: 'ball', dto: makeDto({ seq: 4, delivery: 4 }) });
+    expect(gapped.needsResync).toBe(true);
+    expect(gapped.balls).toHaveLength(2);
+    expect(gapped.lastSeq).toBe(2);
+  });
+
+  it('resets balls cleanly when the first ball of a new game arrives', () => {
+    const state = feedReducer(initialFeedState, {
+      type: 'init',
+      gameNo: 1,
+      gameBalls: [makeDto({ seq: 10, gameNo: 1, innings: 2, over: 10, delivery: 6 })],
+      latestSeq: 10
+    });
+
+    const nextGame = feedReducer(state, {
+      type: 'ball',
+      dto: makeDto({ seq: 11, gameNo: 2, innings: 1, over: 1, delivery: 1 })
+    });
+    expect(nextGame.gameNo).toBe(2);
+    expect(nextGame.lastSeq).toBe(11);
+    expect(nextGame.balls).toHaveLength(1);
+    expect(nextGame.balls[0].seq).toBe(11);
+  });
+});
