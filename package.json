@@ -3,9 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "npm --prefix server ci --include=dev && npm --prefix server run build",
+    "build": "npm --prefix server ci --include=dev && npm --prefix server run build && npm --prefix client ci --include=dev && npm --prefix client run build",
     "start": "node server/dist/index.js",
     "dev": "npm --prefix server run dev",
-    "test": "npm --prefix server test"
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "test": "npm --prefix server test && npm --prefix client test",
+    "loadtest": "node scripts/loadtest.mjs"
   }
 }

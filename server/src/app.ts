@@ -1,7 +1,8 @@
 /**
  * Express application factory used by both the HTTP server and supertest integration tests.
- * Intentionally does NOT start the background simulator so tests remain deterministic.
+ * Intentionally does NOT start the background simulator or WebSocket hub so tests stay deterministic.
  */
+import fs from 'fs';
 import path from 'path';
 import express, { Express } from 'express';
 import helmet from 'helmet';
@@ -19,7 +20,15 @@ export function createApp(config: AppConfig): Express {
     helmet({
       contentSecurityPolicy: {
         directives: {
-          scriptSrc: ["'self'", "'unsafe-inline'"]
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          // Explicit ws:/wss: is needed because older Safari does not cover WebSockets under 'self'.
+          connectSrc: ["'self'", 'ws:', 'wss:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          frameAncestors: ["'none'"]
         }
       }
     })
@@ -43,7 +52,43 @@ export function createApp(config: AppConfig): Express {
     next(new AppError(404, 'NOT_FOUND', 'API route not found'));
   });
 
-  app.use(express.static(path.join(__dirname, '..', 'public')));
+  const publicDir = path.join(__dirname, '..', 'public');
+  const indexHtmlPath = path.join(publicDir, 'index.html');
+
+  app.use(
+    '/assets',
+    express.static(path.join(publicDir, 'assets'), {
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    })
+  );
+
+  app.use(
+    express.static(publicDir, {
+      setHeaders: (res, filePath) => {
+        if (path.basename(filePath) === 'index.html') {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      }
+    })
+  );
+
+  // Plain middleware SPA fallback (avoids Express 5 wildcard syntax differences).
+  app.use((req, res, next) => {
+    if (
+      req.method === 'GET' &&
+      !req.path.startsWith('/api') &&
+      !req.path.startsWith('/ws') &&
+      req.accepts('html') === 'html' &&
+      fs.existsSync(indexHtmlPath)
+    ) {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(indexHtmlPath);
+      return;
+    }
+    next();
+  });
 
   app.use(errorMiddleware);
 

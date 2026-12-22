@@ -109,13 +109,17 @@ export function createMatchesRouter(config: AppConfig): Router {
         oversLimit: row.overs_limit,
         ...order
       });
-      const recentBalls = balls.slice(-12).map(toBallDto);
+      const gameBalls = balls.map(toBallDto);
+      const recentBalls = gameBalls.slice(-12);
 
       res.json({
         match: toMatchDetailDto(row),
         gameNo: row.current_game_no,
+        battingFirst: order.battingFirst,
+        battingSecond: order.battingSecond,
         state,
         recentBalls,
+        gameBalls,
         latestSeq: Number(row.last_seq)
       });
     } catch (err) {

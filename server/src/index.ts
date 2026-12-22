@@ -1,6 +1,6 @@
 /**
- * Server entry point: loads config, runs migrations, seeds data, starts HTTP and simulator loop.
- * Handles SIGINT and SIGTERM gracefully by stopping the loop, releasing the lock, and closing DB pool.
+ * Server entry point: loads config, runs migrations, seeds data, starts HTTP, WebSocket hub, and simulator.
+ * Handles SIGINT and SIGTERM gracefully by closing sockets, stopping simulator, releasing locks, and closing DB.
  */
 import { createApp } from './app';
 import { loadConfig } from './config';
@@ -9,6 +9,7 @@ import { logger } from './logger';
 import { runMigrations } from './migrate';
 import { seedDatabase } from './seed';
 import { SimulatorController, startSimulatorLoop } from './sim/loop';
+import { startHub, WsHubController } from './ws/hub';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -20,6 +21,8 @@ async function main(): Promise<void> {
   const server = app.listen(config.PORT, () => {
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Krikbuzz server listening');
   });
+
+  const hub: WsHubController = await startHub(server, config);
 
   let simulator: SimulatorController | null = null;
   if (config.SIM_AUTOSTART) {
@@ -35,6 +38,8 @@ async function main(): Promise<void> {
     if (simulator) {
       await simulator.stop();
     }
+
+    await hub.close();
 
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
