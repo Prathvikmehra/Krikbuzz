@@ -1,10 +1,10 @@
 /**
- * Accessible tab strip supporting Live and Scorecard views with WAI-ARIA arrow-key navigation.
- * Keeps touch targets >=44x44px and links each tab to its tabpanel via aria-controls.
+ * Accessible tab strip for Live, Scorecard, Predict, and Leaderboard views.
+ * Scrolls horizontally on 360px screens and supports Left/Right/Home/End keyboard navigation.
  */
 import { KeyboardEvent, useRef } from 'react';
 
-export type MatchTab = 'live' | 'scorecard';
+export type MatchTab = 'live' | 'scorecard' | 'predict' | 'leaderboard';
 
 interface TabsProps {
   activeTab: MatchTab;
@@ -13,7 +13,9 @@ interface TabsProps {
 
 const TAB_LIST: readonly { id: MatchTab; label: string }[] = [
   { id: 'live', label: 'Live' },
-  { id: 'scorecard', label: 'Scorecard' }
+  { id: 'scorecard', label: 'Scorecard' },
+  { id: 'predict', label: 'Predict' },
+  { id: 'leaderboard', label: 'Leaderboard' }
 ];
 
 export function Tabs({ activeTab, onChange }: TabsProps) {

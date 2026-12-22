@@ -1,15 +1,19 @@
 /**
- * Live match centre page displaying scoreboard, current over strip, crease crew, and Live/Scorecard tabs.
- * Handles loading skeletons, 404 match-not-found, upcoming fixtures, and retryable errors.
+ * Live match centre page displaying scoreboard, over strip, crease crew, and all four match tabs.
+ * Coordinates Live, Scorecard, Predict, and Leaderboard panels plus live prediction scoring announcements.
  */
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { fetchMyPredictions, PredictionItem } from '../api';
+import { useAuth } from '../auth/AuthContext';
 import { UseMatchFeedResult } from '../feed/useMatchFeed';
 import { formatStartTime } from '../format';
 import { CrewCard } from './CrewCard';
 import { ErrorState } from './ErrorState';
 import { Feed } from './Feed';
+import { LeaderboardTab } from './LeaderboardTab';
 import { LiveAnnouncer } from './LiveAnnouncer';
 import { OverStrip } from './OverStrip';
+import { PredictTab } from './PredictTab';
 import { Scoreboard } from './Scoreboard';
 import { Scorecard } from './Scorecard';
 import { Skeleton } from './Skeleton';
@@ -21,9 +25,53 @@ interface MatchPageProps {
 }
 
 export function MatchPage({ matchId, feed }: MatchPageProps) {
-  const { loading, error, match, gameNo, battingFirst, battingSecond, balls, matchState, retry } =
-    feed;
+  const {
+    loading,
+    error,
+    match,
+    gameNo,
+    battingFirst,
+    battingSecond,
+    balls,
+    matchState,
+    lastOverScored,
+    liveLeaderboard,
+    retry
+  } = feed;
+  const { token } = useAuth();
   const [activeTab, setActiveTab] = useState<MatchTab>('live');
+  const [scoredPrediction, setScoredPrediction] = useState<PredictionItem | null>(null);
+
+  const handleScoredPrediction = useCallback((pred: PredictionItem) => {
+    setScoredPrediction(pred);
+  }, []);
+
+  // Refresh user predictions on over_scored even when viewing another tab so LiveAnnouncer stays accurate.
+  useEffect(() => {
+    if (!token || !lastOverScored) return;
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetchMyPredictions(matchId, token, 10);
+        if (!active) return;
+        const matched = res.predictions.find(
+          (p) =>
+            p.status === 'scored' &&
+            p.gameNo === lastOverScored.gameNo &&
+            p.innings === lastOverScored.innings &&
+            p.over === lastOverScored.over
+        );
+        if (matched) {
+          setScoredPrediction(matched);
+        }
+      } catch {
+        // Ignore background announcement fetch failures.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [matchId, token, lastOverScored]);
 
   return (
     <div>
@@ -102,11 +150,41 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
             ) : null}
           </div>
 
+          <div
+            id="panel-predict"
+            role="tabpanel"
+            aria-labelledby="tab-predict"
+            hidden={activeTab !== 'predict'}
+          >
+            {activeTab === 'predict' ? (
+              <PredictTab
+                matchId={match.id}
+                oversLimit={match.oversLimit}
+                balls={balls}
+                matchState={matchState}
+                lastOverScored={lastOverScored}
+                onScoredPrediction={handleScoredPrediction}
+              />
+            ) : null}
+          </div>
+
+          <div
+            id="panel-leaderboard"
+            role="tabpanel"
+            aria-labelledby="tab-leaderboard"
+            hidden={activeTab !== 'leaderboard'}
+          >
+            {activeTab === 'leaderboard' ? (
+              <LeaderboardTab matchId={match.id} liveLeaderboard={liveLeaderboard} />
+            ) : null}
+          </div>
+
           <LiveAnnouncer
             balls={balls}
             matchState={matchState}
             battingFirst={battingFirst}
             battingSecond={battingSecond}
+            scoredPrediction={scoredPrediction}
           />
         </>
       )}

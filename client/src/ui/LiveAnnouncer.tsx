@@ -1,25 +1,29 @@
 /**
- * Visually-hidden aria-live="polite" region announcing only major match events.
- * Announces wickets, end-of-over summaries, end of innings, and results without spamming every ball.
+ * Visually-hidden aria-live="polite" region announcing only major match and prediction events.
+ * Announces wickets, over completions, innings ends, results, and scored user predictions.
  */
 import { useEffect, useRef, useState } from 'react';
 import { BallDto, MatchState } from '@domain/types';
+import { PredictionItem } from '../api';
 
 interface LiveAnnouncerProps {
   balls: BallDto[];
   matchState: MatchState | null;
   battingFirst: string;
   battingSecond: string;
+  scoredPrediction?: PredictionItem | null;
 }
 
 export function LiveAnnouncer({
   balls,
   matchState,
   battingFirst,
-  battingSecond
+  battingSecond,
+  scoredPrediction
 }: LiveAnnouncerProps) {
   const [message, setMessage] = useState('');
   const lastSeqRef = useRef<number | null>(null);
+  const lastAnnouncedPredIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!matchState || balls.length === 0) {
@@ -38,7 +42,8 @@ export function LiveAnnouncer({
     }
     lastSeqRef.current = latest.seq;
 
-    const active = latest.innings === 2 && matchState.innings2 ? matchState.innings2 : matchState.innings1;
+    const active =
+      latest.innings === 2 && matchState.innings2 ? matchState.innings2 : matchState.innings1;
     const battingTeam = latest.innings === 2 ? battingSecond : battingFirst;
     const parts: string[] = [];
 
@@ -69,6 +74,19 @@ export function LiveAnnouncer({
       setMessage(parts.join(' '));
     }
   }, [balls, matchState, battingFirst, battingSecond]);
+
+  useEffect(() => {
+    if (
+      scoredPrediction &&
+      scoredPrediction.status === 'scored' &&
+      scoredPrediction.id !== lastAnnouncedPredIdRef.current
+    ) {
+      lastAnnouncedPredIdRef.current = scoredPrediction.id;
+      setMessage(
+        `Your prediction for over ${scoredPrediction.over} scored: +${scoredPrediction.points} points`
+      );
+    }
+  }, [scoredPrediction]);
 
   return (
     <div className="sr-only" aria-live="polite" aria-atomic="true">
