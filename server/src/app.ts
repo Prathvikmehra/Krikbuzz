@@ -10,6 +10,7 @@ import { createAuthRouter } from './auth/routes';
 import { AppConfig } from './config';
 import { AppError, errorMiddleware } from './http/errors';
 import { createMatchesRouter } from './matches/routes';
+import { createPredictionRouter } from './predictions/routes';
 
 export function createApp(config: AppConfig): Express {
   const app = express();
@@ -47,6 +48,7 @@ export function createApp(config: AppConfig): Express {
 
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/matches', createMatchesRouter(config));
+  app.use('/api/matches', createPredictionRouter(config));
 
   app.use('/api', (_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'API route not found'));
