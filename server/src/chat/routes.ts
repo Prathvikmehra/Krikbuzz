@@ -98,8 +98,17 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
       try {
         const decision = await moderation.moderate(cleanText, { matchId, userId });
         if (!decision.allowed) {
-          // Blocked messages must not consume the user's 5-message acceptance budget.
+          // Rejected or held messages must not consume the user's 5-message acceptance budget.
           msgReserve.release();
+          if (decision.layer === 'unavailable') {
+            res.status(503).json({
+              error: {
+                code: 'MODERATION_UNAVAILABLE',
+                message: 'Chat is checking messages, please try again in a moment.'
+              }
+            });
+            return;
+          }
           res.status(422).json({
             error: {
               code: 'MESSAGE_BLOCKED',

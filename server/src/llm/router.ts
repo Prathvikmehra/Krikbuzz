@@ -5,7 +5,11 @@
 import { AppConfig } from '../config';
 import { GeminiProvider } from './gemini';
 import { GroqProvider } from './groq';
-import { LlmCallError, LlmProvider, LlmPurpose, LlmRequest, LlmResult } from './types';
+import { LlmCallError, LlmProvider, LlmPurpose, LlmRequest } from './types';
+
+export type RouterLlmResult =
+  | { ok: true; text: string; provider: string; errors: string[] }
+  | { ok: false; reason: string; errors: string[] };
 
 interface TokenBucket {
   rpm: number;
@@ -112,41 +116,69 @@ export class LlmRouter {
     }
   }
 
-  async complete(purpose: LlmPurpose, req: LlmRequest): Promise<LlmResult> {
+  async complete(purpose: LlmPurpose, req: LlmRequest): Promise<RouterLlmResult> {
     const cap = this.concurrencyCaps[purpose];
     if (this.inFlight[purpose] >= cap) {
-      return { ok: false, reason: 'concurrency_cap' };
+      return { ok: false, reason: 'concurrency_cap', errors: [] };
     }
 
     this.inFlight[purpose] += 1;
     try {
-      const order = this.opts.orders[purpose] ?? [];
-      let lastReason = 'no_provider_configured';
+      const order = (this.opts.orders[purpose] ?? []).filter((n) =>
+        Boolean(this.opts.providers[n])
+      );
+      if (order.length === 0) {
+        return { ok: false, reason: 'no_key', errors: [] };
+      }
 
-      for (const name of order) {
+      const deadline = this.now() + req.timeoutMs;
+      let lastReason = 'no_key';
+      const errors: string[] = [];
+
+      for (let idx = 0; idx < order.length; idx++) {
+        const name = order[idx];
         const provider = this.opts.providers[name];
         if (!provider) continue;
 
         if (this.isBreakerOpen(name)) {
           lastReason = `${name}:circuit_open`;
+          errors.push(lastReason);
           continue;
         }
         if (!this.tryConsumeToken(name)) {
           lastReason = `${name}:rate_limited`;
+          errors.push(lastReason);
           continue;
         }
 
+        const remainingBudget = Math.max(0, deadline - this.now());
+        if (remainingBudget < 50) {
+          lastReason = 'timeout';
+          errors.push(`${name}:budget_exhausted`);
+          break;
+        }
+
+        // Split total timeout budget across remaining providers (e.g., 1.5s first, then remaining 1s).
+        const hasMore = idx < order.length - 1;
+        const perProviderTimeoutMs = hasMore
+          ? Math.max(1, Math.min(Math.floor(req.timeoutMs * 0.6), remainingBudget))
+          : remainingBudget;
+
         try {
-          const text = await provider.complete(req);
+          const text = await provider.complete({ ...req, timeoutMs: perProviderTimeoutMs });
           this.recordSuccess(name);
-          return { ok: true, text, provider: name };
+          return { ok: true, text, provider: name, errors };
         } catch (err) {
           this.recordFailure(name, err);
-          lastReason = err instanceof Error ? `${name}:${err.message}` : `${name}:failed`;
+          const bodySnippet =
+            err instanceof LlmCallError && err.responseBody ? ` ${err.responseBody}` : '';
+          lastReason =
+            err instanceof Error ? `${name}:${err.message}${bodySnippet}` : `${name}:failed`;
+          errors.push(lastReason);
         }
       }
 
-      return { ok: false, reason: lastReason };
+      return { ok: false, reason: lastReason, errors };
     } finally {
       this.inFlight[purpose] -= 1;
     }
@@ -158,6 +190,31 @@ function parseOrder(raw: string): string[] {
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter((s) => s.length > 0);
+}
+
+export function describeLlmConfig(config: AppConfig): Record<string, unknown> {
+  const enabledSet = new Set<string>();
+  if (config.GROQ_API_KEY) enabledSet.add('groq');
+  if (config.GEMINI_API_KEY) enabledSet.add('gemini');
+
+  const enabledFor = (rawOrder: string) =>
+    parseOrder(rawOrder).filter((p) => enabledSet.has(p));
+
+  return {
+    providers: {
+      groq: { enabled: Boolean(config.GROQ_API_KEY), model: config.GROQ_MODEL, rpm: config.GROQ_RPM },
+      gemini: {
+        enabled: Boolean(config.GEMINI_API_KEY),
+        model: config.GEMINI_MODEL,
+        rpm: config.GEMINI_RPM
+      }
+    },
+    purposes: {
+      moderation: enabledFor(config.LLM_ORDER_MODERATION),
+      commentary: enabledFor(config.LLM_ORDER_COMMENTARY),
+      ask: enabledFor(config.LLM_ORDER_ASK)
+    }
+  };
 }
 
 export function createLlmRouterFromConfig(config: AppConfig): LlmRouter {
