@@ -96,3 +96,23 @@ During a total LLM outage, pure Latin/ASCII messages **fail open** with `moderat
 - **Token buckets**: continuous RPM buckets (`GROQ_RPM=25`, `GEMINI_RPM=10`) prevent exceeding free-tier quotas and reserve Groq headroom for Day 4 commentary.
 - **Circuit breaker**: 3 consecutive failures or any HTTP `429` opens a provider's breaker for 30 s (or `Retry-After` if longer), shifting traffic immediately to the fallback provider.
 - **Concurrency cap**: bounds in-flight requests per purpose (moderation max 4) so slow upstream calls cannot exhaust sockets.
+
+## Grounded AI: how we stop invented stats
+
+Ask-the-match (`server/src/ask/`), ball commentary (`server/src/commentary/`), and innings summaries (`server/src/summary/`) never treat an LLM as a source of cricket truth:
+1. **Closed intents & DB facts**: Ask maps user questions into a fixed 21-intent catalogue via a deterministic English/Hinglish/Hindi rule matcher first, falling back to an LLM classifier that outputs only JSON `{intent, params}`. Player names are fuzzy-resolved against the real squad roster, and SQL/scoring functions compute exact typed `Facts` plus `allowedNumbers` and `allowedNames` sets.
+2. **LLM only classifies or rephrases**: The model receives only precomputed facts JSON inside prompt delimiters (`<<<QUESTION ... QUESTION>>>` for Ask) declared as untrusted data. Prompt-injection text cannot alter any intent param into an uncomputed number or stat.
+3. **Code validators gate every output**: `validateCommentary`, `validateAnswer`, and `validateSummary` inspect every digit/number token, spelled-out run word, roster player name, claim phrase (e.g. `century`, `milestone`, `win`), URL, email, UUID, and wicket wording. Anything ungrounded is rejected before persistence or display.
+4. **Deterministic template fallback**: Every single ball outcome, Ask intent, and innings highlight has a verified pure TypeScript template computed first. Any LLM outage, timeout, malformed JSON, or validation rejection silently falls back to the grounded template.
+
+## Why commentary never blocks the feed
+
+`advanceMatch()` commits the ball row, emits immediately on `ballBus` (with `commentary: null`), and then calls `onBallCommitted` fire-and-forget **without awaiting**. Live WebSocket fans receive the ball score within milliseconds regardless of LLM latency. Commentary generation runs asynchronously on a bounded queue (`COMMENTARY_QUEUE_MAX = 8`, `COMMENTARY_CONCURRENCY = 2`), skips cold matches with zero active viewers/reads, persists idempotently via `WHERE commentary IS NULL`, and pushes a separate `commentary` `roomBus` frame while updating the in-memory `RingBuffer` so reconnect replays include the finished line.
+
+## LLM quota management
+
+Because the demo match ticks indefinitely every 2.5 s (~34,560 balls/day), unrestricted LLM calls would burn through free-tier RPM and daily quotas:
+- **Priority reservation**: `moderation` and `ask` are `high` priority; background `commentary` and `summary` are `low` priority and are refused whenever a provider bucket drops below 30% remaining capacity, keeping interactive paths responsive.
+- **Daily UTC budgets**: `COMMENTARY_LLM_DAILY_MAX`, `ASK_LLM_DAILY_MAX`, and `SUMMARY_LLM_DAILY_MAX` cap per-purpose daily calls and reset at UTC midnight cleanly.
+- **Warm-match gating**: Cold matches with no WebSocket viewers and no HTTP read within `COMMENTARY_WARM_SECONDS` use zero-cost template commentary until a viewer arrives.
+- **Circuit breaker**: 3 consecutive failures or any HTTP `429` opens that provider's breaker for 30 s (honouring `Retry-After`) and routes directly to fallback providers or templates.

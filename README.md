@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Real-time cricket match centre (Day 2 of 5): PostgreSQL persistence, JWT authentication & role-based access, deterministic cricket scoring engine, leader-elected live ball simulator, native WebSocket hub with gap-free replay, and a mobile-first React 18 web client.
+Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authentication & role-based access, deterministic cricket scoring engine, leader-elected live ball simulator, native WebSocket hub with gap-free replay, over predictions & leaderboard, moderated fan chat, grounded AI ball commentary, innings summaries, Ask-the-match, and a mobile-first React 18 web client.
 
 ## Quick Start
 
@@ -51,9 +51,16 @@ Real-time cricket match centre (Day 2 of 5): PostgreSQL persistence, JWT authent
 | `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Default fast Gemini model (`ai.google.dev/gemini-api/docs/models`) |
 | `GROQ_RPM` | No | `25` | Token-bucket cap for Groq (leaves headroom under 30 RPM free tier for Day 4) |
 | `GEMINI_RPM` | No | `10` | Token-bucket cap for Gemini (conservative for 5–15 RPM free tier) |
-| `LLM_ORDER_MODERATION` | No | `gemini,groq` | Provider priority for chat moderation |
-| `LLM_ORDER_COMMENTARY` | No | `groq,gemini` | Provider priority for Day 4 live ball commentary |
-| `LLM_ORDER_ASK` | No | `groq,gemini` | Provider priority for Day 4 Ask-the-match |
+| `LLM_ORDER_MODERATION` | No | `gemini,groq` | Provider priority for chat moderation (`high` priority) |
+| `LLM_ORDER_COMMENTARY` | No | `groq,gemini` | Provider priority for live ball commentary (`low` priority) |
+| `LLM_ORDER_ASK` | No | `groq,gemini` | Provider priority for Ask-the-match (`high` priority) |
+| `LLM_ORDER_SUMMARY` | No | `gemini,groq` | Provider priority for innings summaries (`low` priority) |
+| `COMMENTARY_LLM_DAILY_MAX` | No | `5000` | Daily UTC cap on LLM ball commentary calls |
+| `ASK_LLM_DAILY_MAX` | No | `1500` | Daily UTC cap on LLM Ask calls |
+| `SUMMARY_LLM_DAILY_MAX` | No | `300` | Daily UTC cap on LLM innings summary calls |
+| `COMMENTARY_WARM_SECONDS` | No | `120` | Seconds a match stays warm after an HTTP read without WebSockets |
+| `COMMENTARY_QUEUE_MAX` | No | `8` | Max queued/active commentary LLM tasks before template fallback |
+| `COMMENTARY_CONCURRENCY` | No | `2` | Max concurrent commentary LLM requests |
 
 ## Root Scripts
 
@@ -65,6 +72,8 @@ Real-time cricket match centre (Day 2 of 5): PostgreSQL persistence, JWT authent
 - `npm run loadtest`: runs `scripts/loadtest.mjs`
 - `npm run llmcheck`: sends a minimal JSON check to each configured LLM provider and prints `OK`/`FAIL`
 - `npm run modcheck -- "<text>"`: runs the real 2-layer moderation pipeline and prints trace details
+- `npm run commentcheck`: tests real LLM commentary + validator across 12 crafted ball scenarios
+- `npm run askcheck -- "<question>"`: runs Ask-the-match against the live DB + real LLM providers
 
 ## API Reference
 
@@ -87,6 +96,11 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | `GET /api/matches/:id/leaderboard` | Optional | `?limit=20` | `200 { "leaderboard": [{ "rank", "userId", "name", "points", "score", "predictions", "correct" }], "me": null, "updatedAt" }` |
 | `POST /api/matches/:id/chat` | Bearer | `{ "text": "Great shot!" }` | `201 { "message": { "id", "matchId", "userId", "name", "text", "createdAt" } }` |
 | `GET /api/matches/:id/chat` | Public | `?since=0&limit=50` | `200 { "messages": [...], "latestId": 42 }` |
+| `POST /api/matches/:id/ask` | Optional | `{ "question": "Who is the top scorer?" }` | `200 { "answer": "...", "intent": "top_scorer", "grounded": true, "refused": false, "basedOn": "Game 1 ball data (4.2 overs)" }` |
+| `GET /api/matches/:id/ask/suggestions` | Public | — | `200 { "suggestions": ["What is the current score?", ...] }` |
+| `GET /api/matches/:id/summaries` | Public | `?gameNo=1` | `200 { "summaries": [{ "matchId", "gameNo", "innings", "headline", "highlights": [...], "source": "template"\|"llm" }] }` |
+
+Each `BallDto` in `/state`, `/balls`, and live WebSocket `ball` messages includes `commentary` (`string | null`) and `commentarySource` (`"template" | "llm" | null`).
 
 ## Chat Rate Limits & Moderation
 
@@ -125,6 +139,8 @@ Only `type: "ball"` messages contain a `seq` field so clients scanning for `seq`
 | `over_scored` | `matchId`, `gameNo`, `innings`, `over`, `runs`, `bucket` | after an over finishes and predictions are scored |
 | `leaderboard` | `matchId`, `top`, `updatedAt` | top-10 cumulative leaderboard after an over is scored |
 | `chat` | `id`, `matchId`, `userId`, `name`, `text`, `createdAt` | when a fan chat message is posted and approved |
+| `commentary` | `matchId`, `ballSeq`, `text`, `source` | when commentary for a committed ball finishes (`source`: `template` \| `llm`) |
+| `innings_summary` | `matchId`, `gameNo`, `innings`, `headline`, `highlights`, `source` | when an innings finishes (template immediately, then `llm` if upgraded) |
 
 Client -> server supports `{"type":"ping"}` (server responds `{"type":"pong","t":...}`); any other input is ignored.
 
