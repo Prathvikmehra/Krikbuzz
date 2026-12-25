@@ -72,6 +72,10 @@ async function commitBallAndScore(
           matchId,
           pruneBefore
         ]);
+        await client.query('DELETE FROM innings_summaries WHERE match_id = $1 AND game_no <= $2', [
+          matchId,
+          pruneBefore
+        ]);
       }
       order = battingOrderForGame(match.team_a, match.team_b, gameNo);
       ballInputs = [];

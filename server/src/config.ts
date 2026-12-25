@@ -61,7 +61,14 @@ const envSchema = z
     GEMINI_RPM: z.coerce.number().int().min(1).default(10),
     LLM_ORDER_MODERATION: z.string().trim().default('gemini,groq'),
     LLM_ORDER_COMMENTARY: z.string().trim().default('groq,gemini'),
-    LLM_ORDER_ASK: z.string().trim().default('groq,gemini')
+    LLM_ORDER_ASK: z.string().trim().default('groq,gemini'),
+    LLM_ORDER_SUMMARY: z.string().trim().default('gemini,groq'),
+    COMMENTARY_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(5000),
+    ASK_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(1500),
+    SUMMARY_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(300),
+    COMMENTARY_WARM_SECONDS: z.coerce.number().int().min(1).default(120),
+    COMMENTARY_QUEUE_MAX: z.coerce.number().int().min(1).default(8),
+    COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).default(2)
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {

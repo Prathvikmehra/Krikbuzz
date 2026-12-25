@@ -27,6 +27,7 @@ export function toBallDto(row: BallRow): BallDto {
     wicketKind: row.wicket_kind,
     playerOut: row.player_out,
     commentary: row.commentary,
+    commentarySource: row.commentary_source ?? null,
     ts,
     score: {
       runs: row.inn_runs,

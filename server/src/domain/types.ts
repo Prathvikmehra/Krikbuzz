@@ -120,6 +120,7 @@ export interface BallDto {
   wicketKind: WicketKind | null;
   playerOut: string | null;
   commentary: string | null;
+  commentarySource: 'template' | 'llm' | null;
   ts: string;
   score: BallScoreSnapshot;
 }
@@ -146,6 +147,7 @@ export interface BallRow {
   inn_wickets: number;
   inn_legal: number;
   commentary: string | null;
+  commentary_source: 'template' | 'llm' | null;
   created_at: Date | string;
 }
 

@@ -284,6 +284,7 @@ describe('ws/hub integration', () => {
         wicketKind: null,
         playerOut: null,
         commentary: 'x'.repeat(4000),
+        commentarySource: null,
         ts: new Date().toISOString(),
         score: { runs: 4, wickets: 0, legalBalls: 1, overs: '0.1', runRate: 24 }
       };

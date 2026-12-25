@@ -66,6 +66,7 @@ describe('client/server score parity', () => {
           wicketKind: next.wicketKind,
           playerOut: next.playerOut,
           commentary: null,
+          commentarySource: null,
           ts: '2026-12-22T00:00:00.000Z',
           score: {
             runs: active.runs,
