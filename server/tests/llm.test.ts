@@ -178,4 +178,100 @@ describe('llm/router', () => {
     expect(primary.calls[0].timeoutMs).toBe(1500);
     expect(secondary.calls[0].timeoutMs).toBe(1000);
   });
+
+  it('reserves 30% of bucket tokens for high-priority purposes and refuses low-priority requests', async () => {
+    const groq = new FakeProvider('groq', ['ok']);
+    const gemini = new FakeProvider('gemini', ['fallback']);
+    const router = new LlmRouter({
+      providers: { groq, gemini },
+      rpm: { groq: 10, gemini: 10 },
+      orders: {
+        commentary: ['groq'],
+        summary: ['groq'],
+        moderation: ['groq'],
+        ask: ['groq']
+      }
+    });
+
+    // Commentary (low priority) can consume 7 of 10 tokens (leaving 3 = 30% reserved).
+    for (let i = 0; i < 7; i++) {
+      expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
+    }
+
+    // 8th low-priority request (commentary and summary) is refused because <30% headroom remains.
+    expect(await router.complete('commentary', sampleReq)).toMatchObject({
+      ok: false,
+      reason: 'groq:rate_limited'
+    });
+    expect(await router.complete('summary', sampleReq)).toMatchObject({
+      ok: false,
+      reason: 'groq:rate_limited'
+    });
+
+    // High-priority moderation and ask can use the reserved 3 tokens.
+    expect((await router.complete('moderation', sampleReq)).ok).toBe(true);
+    expect((await router.complete('ask', sampleReq)).ok).toBe(true);
+    expect((await router.complete('ask', sampleReq)).ok).toBe(true);
+    expect((await router.complete('ask', sampleReq)).ok).toBe(false);
+
+    // Fallback check when primary holds <30% for low priority but secondary has full capacity.
+    const r2 = new LlmRouter({
+      providers: { groq, gemini },
+      rpm: { groq: 10, gemini: 10 },
+      orders: { commentary: ['groq', 'gemini'], moderation: ['groq'] }
+    });
+    for (let i = 0; i < 7; i++) {
+      await r2.complete('moderation', sampleReq);
+    }
+    const lowFallback = await r2.complete('commentary', sampleReq);
+    expect(lowFallback).toMatchObject({ ok: true, provider: 'gemini' });
+  });
+
+  it('enforces per-purpose daily budgets, tracks llmStats, and resets at UTC midnight', async () => {
+    let clock = Date.UTC(2026, 11, 25, 23, 59, 0);
+    const groq = new FakeProvider('groq', ['ok']);
+    const router = new LlmRouter({
+      providers: { groq },
+      rpm: { groq: 100 },
+      orders: {
+        commentary: ['groq'],
+        ask: ['groq'],
+        summary: ['groq'],
+        moderation: ['groq']
+      },
+      dailyMax: { commentary: 2, ask: 1, summary: 1 },
+      now: () => clock
+    });
+
+    expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
+    expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
+    expect(router.hasBudget('commentary')).toBe(false);
+
+    const overBudget = await router.complete('commentary', sampleReq);
+    expect(overBudget).toMatchObject({ ok: false, reason: 'budget' });
+
+    // Other purposes still have independent budgets.
+    expect((await router.complete('ask', sampleReq)).ok).toBe(true);
+    expect((await router.complete('ask', sampleReq)).ok).toBe(false);
+    expect((await router.complete('summary', sampleReq)).ok).toBe(true);
+
+    router.recordValidationFailure('commentary');
+    const statsBefore = router.llmStats();
+    expect(statsBefore.purposes.commentary).toMatchObject({
+      priority: 'low',
+      calls: 2,
+      failures: 0,
+      validationFailures: 1,
+      dailyMax: 2,
+      dailyUsed: 2,
+      budgetLeft: 0
+    });
+    expect(statsBefore.purposes.ask.priority).toBe('high');
+
+    // Cross UTC midnight -> daily budgets reset cleanly.
+    clock += 2 * 60_000;
+    expect(router.hasBudget('commentary')).toBe(true);
+    expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
+    expect(router.llmStats().purposes.commentary.budgetLeft).toBe(1);
+  });
 });

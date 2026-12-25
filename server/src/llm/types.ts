@@ -2,7 +2,8 @@
  * Shared types for the multi-provider LLM abstraction used by moderation, commentary, and Ask.
  * Keeps provider implementations, routers, and fake test doubles cleanly decoupled.
  */
-export type LlmPurpose = 'moderation' | 'commentary' | 'ask';
+export type LlmPurpose = 'moderation' | 'commentary' | 'ask' | 'summary';
+export type LlmPriority = 'high' | 'low';
 
 export interface LlmRequest {
   system: string;

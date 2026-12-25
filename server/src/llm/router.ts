@@ -1,11 +1,12 @@
 /**
- * Multi-provider LLM router with per-purpose ordering, token-bucket rate limits, circuit breakers, and concurrency caps.
- * Never throws: returns { ok: false, reason } when every configured provider fails or is throttled.
+ * Multi-provider LLM router with priority bucket reservation, UTC daily budgets, circuit breakers, and caps.
+ * Never throws: returns { ok: false, reason } when throttled, out of budget, or all providers fail.
  */
 import { AppConfig } from '../config';
+import { logger } from '../logger';
 import { GeminiProvider } from './gemini';
 import { GroqProvider } from './groq';
-import { LlmCallError, LlmProvider, LlmPurpose, LlmRequest } from './types';
+import { LlmCallError, LlmPriority, LlmProvider, LlmPurpose, LlmRequest } from './types';
 
 export type RouterLlmResult =
   | { ok: true; text: string; provider: string; errors: string[] }
@@ -22,23 +23,61 @@ interface BreakerState {
   openUntilMs: number;
 }
 
+export interface PurposeStats {
+  priority: LlmPriority;
+  calls: number;
+  failures: number;
+  validationFailures: number;
+  dailyMax: number | null;
+  dailyUsed: number;
+  budgetLeft: number | null;
+}
+
+export interface LlmStatsSnapshot {
+  dateUtc: string;
+  purposes: Record<LlmPurpose, PurposeStats>;
+}
+
 export interface LlmRouterOptions {
   providers: Partial<Record<string, LlmProvider>>;
   rpm: Record<string, number>;
-  orders: Record<LlmPurpose, string[]>;
+  orders: Partial<Record<LlmPurpose, string[]>>;
   concurrencyCaps?: Partial<Record<LlmPurpose, number>>;
+  dailyMax?: Partial<Record<LlmPurpose, number | null>>;
   breakerCooldownMs?: number;
   now?: () => number;
 }
 
+const PURPOSES: readonly LlmPurpose[] = ['moderation', 'commentary', 'ask', 'summary'];
+
+export const PURPOSE_PRIORITY: Record<LlmPurpose, LlmPriority> = {
+  moderation: 'high',
+  ask: 'high',
+  commentary: 'low',
+  summary: 'low'
+};
+
 const DEFAULT_CONCURRENCY: Record<LlmPurpose, number> = {
   moderation: 4,
   commentary: 2,
-  ask: 4
+  ask: 4,
+  summary: 2
 };
 
+const DEFAULT_DAILY_MAX: Record<LlmPurpose, number | null> = {
+  moderation: null,
+  commentary: 5000,
+  ask: 1500,
+  summary: 300
+};
+
+const RESERVE_RATIO_FOR_HIGH = 0.3;
 const DEFAULT_BREAKER_MS = 30_000;
 const BREAKER_FAILURE_THRESHOLD = 3;
+
+function utcDateKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
 
 export class LlmRouter {
   private readonly buckets = new Map<string, TokenBucket>();
@@ -46,16 +85,46 @@ export class LlmRouter {
   private readonly inFlight: Record<LlmPurpose, number> = {
     moderation: 0,
     commentary: 0,
-    ask: 0
+    ask: 0,
+    summary: 0
   };
+  private readonly totalCalls: Record<LlmPurpose, number> = {
+    moderation: 0,
+    commentary: 0,
+    ask: 0,
+    summary: 0
+  };
+  private readonly totalFailures: Record<LlmPurpose, number> = {
+    moderation: 0,
+    commentary: 0,
+    ask: 0,
+    summary: 0
+  };
+  private readonly validationFailures: Record<LlmPurpose, number> = {
+    moderation: 0,
+    commentary: 0,
+    ask: 0,
+    summary: 0
+  };
+  private readonly dailyUsed: Record<LlmPurpose, number> = {
+    moderation: 0,
+    commentary: 0,
+    ask: 0,
+    summary: 0
+  };
+  private readonly budgetWarnedToday = new Set<LlmPurpose>();
+  private currentDateUtc: string;
   private readonly now: () => number;
   private readonly breakerCooldownMs: number;
   private readonly concurrencyCaps: Record<LlmPurpose, number>;
+  private readonly dailyMax: Record<LlmPurpose, number | null>;
 
   constructor(private readonly opts: LlmRouterOptions) {
     this.now = opts.now ?? Date.now;
     this.breakerCooldownMs = opts.breakerCooldownMs ?? DEFAULT_BREAKER_MS;
     this.concurrencyCaps = { ...DEFAULT_CONCURRENCY, ...(opts.concurrencyCaps ?? {}) };
+    this.dailyMax = { ...DEFAULT_DAILY_MAX, ...(opts.dailyMax ?? {}) };
+    this.currentDateUtc = utcDateKey(this.now());
 
     for (const [name, provider] of Object.entries(opts.providers)) {
       if (!provider) continue;
@@ -65,12 +134,53 @@ export class LlmRouter {
     }
   }
 
+  private syncUtcDay(): void {
+    const today = utcDateKey(this.now());
+    if (today !== this.currentDateUtc) {
+      this.currentDateUtc = today;
+      for (const p of PURPOSES) {
+        this.dailyUsed[p] = 0;
+      }
+      this.budgetWarnedToday.clear();
+    }
+  }
+
   hasAvailableProvider(purpose: LlmPurpose): boolean {
     const order = this.opts.orders[purpose] ?? [];
     return order.some((name) => Boolean(this.opts.providers[name]));
   }
 
-  private tryConsumeToken(providerName: string): boolean {
+  hasBudget(purpose: LlmPurpose): boolean {
+    this.syncUtcDay();
+    const max = this.dailyMax[purpose];
+    if (max === null) return true;
+    return this.dailyUsed[purpose] < max;
+  }
+
+  recordValidationFailure(purpose: LlmPurpose): void {
+    this.validationFailures[purpose] += 1;
+  }
+
+  llmStats(): LlmStatsSnapshot {
+    this.syncUtcDay();
+    const purposes = {} as Record<LlmPurpose, PurposeStats>;
+    for (const p of PURPOSES) {
+      const max = this.dailyMax[p];
+      const used = this.dailyUsed[p];
+      purposes[p] = {
+        priority: PURPOSE_PRIORITY[p],
+        calls: this.totalCalls[p],
+        failures: this.totalFailures[p],
+        validationFailures: this.validationFailures[p],
+        dailyMax: max,
+        dailyUsed: used,
+        budgetLeft: max === null ? null : Math.max(0, max - used)
+      };
+    }
+    return { dateUtc: this.currentDateUtc, purposes };
+  }
+
+  private tryConsumeToken(providerName: string, priority: LlmPriority): boolean {
     const bucket = this.buckets.get(providerName);
     if (!bucket) return false;
     const t = this.now();
@@ -79,6 +189,10 @@ export class LlmRouter {
     bucket.lastRefillMs = t;
 
     if (bucket.tokens < 1) {
+      return false;
+    }
+    // Keep 30% of bucket capacity reserved so high-priority moderation/ask can burst over commentary/summary.
+    if (priority === 'low' && bucket.tokens - 1 < bucket.rpm * RESERVE_RATIO_FOR_HIGH - 1e-9) {
       return false;
     }
     bucket.tokens -= 1;
@@ -117,12 +231,28 @@ export class LlmRouter {
   }
 
   async complete(purpose: LlmPurpose, req: LlmRequest): Promise<RouterLlmResult> {
+    this.syncUtcDay();
+
+    const max = this.dailyMax[purpose];
+    if (max !== null && this.dailyUsed[purpose] >= max) {
+      if (!this.budgetWarnedToday.has(purpose)) {
+        this.budgetWarnedToday.add(purpose);
+        logger.warn(
+          { purpose, dateUtc: this.currentDateUtc, dailyMax: max },
+          'Daily LLM budget exhausted'
+        );
+      }
+      return { ok: false, reason: 'budget', errors: [] };
+    }
+
     const cap = this.concurrencyCaps[purpose];
     if (this.inFlight[purpose] >= cap) {
       return { ok: false, reason: 'concurrency_cap', errors: [] };
     }
 
+    const priority = PURPOSE_PRIORITY[purpose];
     this.inFlight[purpose] += 1;
+    let invokedProvider = false;
     try {
       const order = (this.opts.orders[purpose] ?? []).filter((n) =>
         Boolean(this.opts.providers[n])
@@ -145,7 +275,7 @@ export class LlmRouter {
           errors.push(lastReason);
           continue;
         }
-        if (!this.tryConsumeToken(name)) {
+        if (!this.tryConsumeToken(name, priority)) {
           lastReason = `${name}:rate_limited`;
           errors.push(lastReason);
           continue;
@@ -164,6 +294,12 @@ export class LlmRouter {
           ? Math.max(1, Math.min(Math.floor(req.timeoutMs * 0.6), remainingBudget))
           : remainingBudget;
 
+        if (!invokedProvider) {
+          invokedProvider = true;
+          this.totalCalls[purpose] += 1;
+          this.dailyUsed[purpose] += 1;
+        }
+
         try {
           const text = await provider.complete({ ...req, timeoutMs: perProviderTimeoutMs });
           this.recordSuccess(name);
@@ -178,6 +314,9 @@ export class LlmRouter {
         }
       }
 
+      if (invokedProvider) {
+        this.totalFailures[purpose] += 1;
+      }
       return { ok: false, reason: lastReason, errors };
     } finally {
       this.inFlight[purpose] -= 1;
@@ -210,9 +349,26 @@ export function describeLlmConfig(config: AppConfig): Record<string, unknown> {
       }
     },
     purposes: {
-      moderation: enabledFor(config.LLM_ORDER_MODERATION),
-      commentary: enabledFor(config.LLM_ORDER_COMMENTARY),
-      ask: enabledFor(config.LLM_ORDER_ASK)
+      moderation: {
+        providers: enabledFor(config.LLM_ORDER_MODERATION),
+        priority: PURPOSE_PRIORITY.moderation,
+        dailyMax: null
+      },
+      commentary: {
+        providers: enabledFor(config.LLM_ORDER_COMMENTARY),
+        priority: PURPOSE_PRIORITY.commentary,
+        dailyMax: config.COMMENTARY_LLM_DAILY_MAX
+      },
+      ask: {
+        providers: enabledFor(config.LLM_ORDER_ASK),
+        priority: PURPOSE_PRIORITY.ask,
+        dailyMax: config.ASK_LLM_DAILY_MAX
+      },
+      summary: {
+        providers: enabledFor(config.LLM_ORDER_SUMMARY),
+        priority: PURPOSE_PRIORITY.summary,
+        dailyMax: config.SUMMARY_LLM_DAILY_MAX
+      }
     }
   };
 }
@@ -235,7 +391,16 @@ export function createLlmRouterFromConfig(config: AppConfig): LlmRouter {
     orders: {
       moderation: parseOrder(config.LLM_ORDER_MODERATION),
       commentary: parseOrder(config.LLM_ORDER_COMMENTARY),
-      ask: parseOrder(config.LLM_ORDER_ASK)
+      ask: parseOrder(config.LLM_ORDER_ASK),
+      summary: parseOrder(config.LLM_ORDER_SUMMARY)
+    },
+    dailyMax: {
+      commentary: config.COMMENTARY_LLM_DAILY_MAX,
+      ask: config.ASK_LLM_DAILY_MAX,
+      summary: config.SUMMARY_LLM_DAILY_MAX
+    },
+    concurrencyCaps: {
+      commentary: config.COMMENTARY_CONCURRENCY
     }
   });
 }
