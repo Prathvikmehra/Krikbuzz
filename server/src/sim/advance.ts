@@ -20,6 +20,19 @@ import { roomBus } from '../rooms/roomBus';
 import { generateBall } from './generator';
 import { battingOrderForGame } from './squads';
 
+export interface BallCommitMeta {
+  inningsEnded: boolean;
+  gameComplete: boolean;
+}
+
+export type OnBallCommittedHook = (dto: BallDto, meta: BallCommitMeta) => void;
+
+let registeredOnBallCommitted: OnBallCommittedHook | null = null;
+
+export function registerOnBallCommitted(fn: OnBallCommittedHook | null): void {
+  registeredOnBallCommitted = fn;
+}
+
 type BallPicker = (ctx: {
   ballInputs: BallInput[];
   oversLimit: number;
@@ -32,7 +45,7 @@ async function commitBallAndScore(
   retainGames: number,
   pickBall: BallPicker
 ): Promise<BallDto> {
-  const { dto, scoredOver } = await withTx(async (client) => {
+  const { dto, scoredOver, inningsEnded, gameComplete } = await withTx(async (client) => {
     const matchRes = await client.query<MatchRow>(
       'SELECT * FROM matches WHERE id = $1 FOR UPDATE',
       [matchId]
@@ -171,11 +184,20 @@ async function commitBallAndScore(
       });
     }
 
-    return { dto: toBallDto(insertRes.rows[0]), scoredOver: scored };
+    return { dto: toBallDto(insertRes.rows[0]), scoredOver: scored, inningsEnded, gameComplete };
   });
 
   // Emit and publish only AFTER the database transaction has safely committed.
   ballBus.emitBall(dto);
+
+  // Fire-and-forget post-commit hook for commentary and innings summaries (must never delay/block the feed).
+  if (registeredOnBallCommitted) {
+    try {
+      registeredOnBallCommitted(dto, { inningsEnded, gameComplete });
+    } catch (err) {
+      logger.warn({ err, matchId, seq: dto.seq }, 'Post-commit hook failed synchronously');
+    }
+  }
 
   if (scoredOver) {
     invalidateLeaderboardCache(matchId);

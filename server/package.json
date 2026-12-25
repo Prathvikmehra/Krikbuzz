@@ -8,7 +8,9 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "llmcheck": "tsx scripts/llmcheck.ts",
-    "modcheck": "tsx scripts/modcheck.ts"
+    "modcheck": "tsx scripts/modcheck.ts",
+    "commentcheck": "tsx scripts/commentcheck.ts",
+    "askcheck": "tsx scripts/askcheck.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

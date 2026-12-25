@@ -11,6 +11,8 @@
     "test": "npm --prefix server test && npm --prefix client test",
     "loadtest": "node scripts/loadtest.mjs",
     "llmcheck": "npm --prefix server run llmcheck",
-    "modcheck": "npm --prefix server run modcheck --"
+    "modcheck": "npm --prefix server run modcheck --",
+    "commentcheck": "npm --prefix server run commentcheck",
+    "askcheck": "npm --prefix server run askcheck --"
   }
 }
