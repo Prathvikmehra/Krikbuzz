@@ -3,13 +3,17 @@
  * Handles SIGINT and SIGTERM gracefully by closing sockets, stopping simulator, releasing locks, and closing DB.
  */
 import { createApp } from './app';
+import { CommentaryService } from './commentary/service';
+import { WarmMatchTracker } from './commentary/warm';
 import { loadConfig } from './config';
 import { closeDb, initDb } from './db';
-import { describeLlmConfig } from './llm/router';
+import { createLlmRouterFromConfig, describeLlmConfig } from './llm/router';
 import { logger } from './logger';
 import { runMigrations } from './migrate';
 import { seedDatabase } from './seed';
+import { registerOnBallCommitted } from './sim/advance';
 import { SimulatorController, startSimulatorLoop } from './sim/loop';
+import { SummaryService } from './summary/service';
 import { startHub, WsHubController } from './ws/hub';
 
 async function main(): Promise<void> {
@@ -18,13 +22,29 @@ async function main(): Promise<void> {
   await runMigrations();
   await seedDatabase(config);
 
-  const app = createApp(config);
+  const llmRouter = createLlmRouterFromConfig(config);
+  const warmTracker = new WarmMatchTracker(config.COMMENTARY_WARM_SECONDS);
+  const commentaryService = new CommentaryService(llmRouter, warmTracker, {
+    queueMax: config.COMMENTARY_QUEUE_MAX,
+    concurrency: config.COMMENTARY_CONCURRENCY
+  });
+  const summaryService = new SummaryService(llmRouter, warmTracker);
+
+  registerOnBallCommitted((ball, meta) => {
+    commentaryService.onBallCommitted(ball);
+    summaryService.onBallCommitted(ball, meta);
+  });
+
+  const app = createApp(config, { llmRouter, warmTracker });
   logger.info(describeLlmConfig(config), 'LLM provider configuration');
   const server = app.listen(config.PORT, () => {
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Krikbuzz server listening');
   });
 
-  const hub: WsHubController = await startHub(server, config);
+  const hub: WsHubController = await startHub(server, config, { warmTracker });
+  const statsTimer = setInterval(() => {
+    logger.debug({ llmStats: llmRouter.llmStats() }, 'LLM stats');
+  }, 60_000);
 
   let simulator: SimulatorController | null = null;
   if (config.SIM_AUTOSTART) {
@@ -36,6 +56,8 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'Shutting down gracefully');
+    clearInterval(statsTimer);
+    registerOnBallCommitted(null);
 
     if (simulator) {
       await simulator.stop();
