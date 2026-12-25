@@ -125,12 +125,36 @@ async function run() {
 
   const currentLatest = newBalls.body?.latestSeq ?? firstLatestSeq;
 
-  // 8. since=latest returns empty
-  const emptyReplay = await req(`/api/matches/demo/balls?since=${currentLatest}`);
-  if (emptyReplay.status === 200 && Array.isArray(emptyReplay.body?.balls) && emptyReplay.body.balls.length === 0) {
-    pass('GET /api/matches/demo/balls?since=latest returns empty');
+  // 8a. since=<L> returns only seq > L in strictly increasing order (0+ balls allowed)
+  const replaySinceL = await req(`/api/matches/demo/balls?since=${currentLatest}`);
+  const ballsSinceL = replaySinceL.body?.balls;
+  if (
+    replaySinceL.status === 200 &&
+    Array.isArray(ballsSinceL) &&
+    ballsSinceL.every((b) => typeof b.seq === 'number' && b.seq > currentLatest) &&
+    assertStrictlyIncreasing(ballsSinceL)
+  ) {
+    pass(
+      'GET /api/matches/demo/balls?since=<L> returns strictly increasing seq > L',
+      `count=${ballsSinceL.length}`,
+    );
   } else {
-    fail('GET /api/matches/demo/balls?since=latest returns empty', `status=${emptyReplay.status} len=${emptyReplay.body?.balls?.length}`);
+    fail(
+      'GET /api/matches/demo/balls?since=<L> returns strictly increasing seq > L',
+      `status=${replaySinceL.status} len=${ballsSinceL?.length}`,
+    );
+  }
+
+  // 8b. since=<L + 1000000> returns empty array with HTTP 200
+  const farFutureSince = currentLatest + 1_000_000;
+  const emptyReplay = await req(`/api/matches/demo/balls?since=${farFutureSince}`);
+  if (emptyReplay.status === 200 && Array.isArray(emptyReplay.body?.balls) && emptyReplay.body.balls.length === 0) {
+    pass('GET /api/matches/demo/balls?since=<L+1000000> returns empty');
+  } else {
+    fail(
+      'GET /api/matches/demo/balls?since=<L+1000000> returns empty',
+      `status=${emptyReplay.status} len=${emptyReplay.body?.balls?.length}`,
+    );
   }
 
   // 9. since=abc -> 400
