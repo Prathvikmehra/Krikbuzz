@@ -675,3 +675,99 @@ td.num {
   color: var(--live-bg);
   font-weight: 700;
 }
+
+.badge-ai {
+  background: var(--surface-alt);
+  color: var(--accent);
+  border-color: var(--accent);
+  font-size: 0.72rem;
+  padding: 0.1rem 0.45rem;
+}
+
+.summary-card {
+  background: var(--surface-alt);
+}
+
+.summary-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.summary-headline {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.summary-highlights {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.summary-highlights li + li {
+  margin-top: 0.3rem;
+}
+
+.ask-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
+}
+
+.ask-chip {
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+  padding: 0.45rem 0.75rem;
+}
+
+.ask-form {
+  margin-top: 0.25rem;
+}
+
+.ask-input-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.ask-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  color: var(--text);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.qa-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+}
+
+.qa-item {
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.qa-question {
+  margin: 0 0 0.35rem;
+}
+
+.qa-answer {
+  margin: 0 0 0.5rem;
+}
+
+.qa-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}

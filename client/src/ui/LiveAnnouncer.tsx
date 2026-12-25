@@ -4,13 +4,14 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { BallDto, MatchState } from '@domain/types';
-import { PredictionItem } from '../api';
+import { InningsSummaryItem, PredictionItem } from '../api';
 
 interface LiveAnnouncerProps {
   balls: BallDto[];
   matchState: MatchState | null;
   battingFirst: string;
   battingSecond: string;
+  summaries?: InningsSummaryItem[];
   scoredPrediction?: PredictionItem | null;
   chatAnnouncement?: { text: string; key: number } | null;
 }
@@ -20,6 +21,7 @@ export function LiveAnnouncer({
   matchState,
   battingFirst,
   battingSecond,
+  summaries = [],
   scoredPrediction,
   chatAnnouncement
 }: LiveAnnouncerProps) {
@@ -27,6 +29,8 @@ export function LiveAnnouncer({
   const lastSeqRef = useRef<number | null>(null);
   const lastAnnouncedPredIdRef = useRef<number | null>(null);
   const lastChatKeyRef = useRef<number>(0);
+  const announcedSummariesRef = useRef<Set<string>>(new Set());
+  const summaryInitRef = useRef(false);
 
   useEffect(() => {
     if (!matchState || balls.length === 0) {
@@ -97,6 +101,23 @@ export function LiveAnnouncer({
       setMessage(chatAnnouncement.text);
     }
   }, [chatAnnouncement]);
+
+  useEffect(() => {
+    if (!summaryInitRef.current) {
+      summaryInitRef.current = true;
+      for (const s of summaries) {
+        announcedSummariesRef.current.add(`${s.gameNo}-${s.innings}`);
+      }
+      return;
+    }
+    for (const s of summaries) {
+      const key = `${s.gameNo}-${s.innings}`;
+      if (!announcedSummariesRef.current.has(key)) {
+        announcedSummariesRef.current.add(key);
+        setMessage(s.headline);
+      }
+    }
+  }, [summaries]);
 
   return (
     <div className="sr-only" aria-live="polite" aria-atomic="true">

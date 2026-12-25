@@ -4,7 +4,7 @@
  */
 import { KeyboardEvent, useRef } from 'react';
 
-export type MatchTab = 'live' | 'scorecard' | 'predict' | 'leaderboard' | 'chat';
+export type MatchTab = 'live' | 'scorecard' | 'predict' | 'leaderboard' | 'chat' | 'ask';
 
 interface TabsProps {
   activeTab: MatchTab;
@@ -16,7 +16,8 @@ const TAB_LIST: readonly { id: MatchTab; label: string }[] = [
   { id: 'scorecard', label: 'Scorecard' },
   { id: 'predict', label: 'Predict' },
   { id: 'leaderboard', label: 'Leaderboard' },
-  { id: 'chat', label: 'Chat' }
+  { id: 'chat', label: 'Chat' },
+  { id: 'ask', label: 'Ask' }
 ];
 
 export function Tabs({ activeTab, onChange }: TabsProps) {

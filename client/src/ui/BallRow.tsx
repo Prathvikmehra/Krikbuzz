@@ -1,6 +1,6 @@
 /**
  * Memoized single-ball row for the live feed.
- * Displays over.ball, human description, wicket badge when applicable, and future Day 4 AI commentary.
+ * Displays over.ball, human description, wicket badge, and grounded commentary with an AI tag when LLM-written.
  */
 import React from 'react';
 import { BallDto } from '@domain/types';
@@ -25,7 +25,16 @@ export const BallRow = React.memo(function BallRow({ ball }: BallRowProps) {
           ) : null}
           {describeBall(ball)}
         </p>
-        {ball.commentary ? <p className="ball-commentary">{ball.commentary}</p> : null}
+        {ball.commentary ? (
+          <p className="ball-commentary">
+            {ball.commentarySource === 'llm' ? (
+              <span className="badge badge-ai" style={{ marginRight: '0.4rem' }}>
+                AI
+              </span>
+            ) : null}
+            {ball.commentary}
+          </p>
+        ) : null}
       </div>
     </li>
   );

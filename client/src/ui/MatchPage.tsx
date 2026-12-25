@@ -7,6 +7,7 @@ import { fetchMyPredictions, PredictionItem } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { UseMatchFeedResult } from '../feed/useMatchFeed';
 import { formatStartTime } from '../format';
+import { AskTab } from './AskTab';
 import { CrewCard } from './CrewCard';
 import { ChatTab } from './ChatTab';
 import { ErrorState } from './ErrorState';
@@ -35,6 +36,7 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
     battingSecond,
     balls,
     matchState,
+    summaries,
     lastOverScored,
     liveLeaderboard,
     incomingChat,
@@ -145,7 +147,7 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
             aria-labelledby="tab-live"
             hidden={activeTab !== 'live'}
           >
-            {activeTab === 'live' ? <Feed balls={balls} /> : null}
+            {activeTab === 'live' ? <Feed balls={balls} summaries={summaries} /> : null}
           </div>
 
           <div
@@ -159,6 +161,7 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
                 battingFirst={battingFirst}
                 battingSecond={battingSecond}
                 matchState={matchState}
+                summaries={summaries}
               />
             ) : null}
           </div>
@@ -208,11 +211,21 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
             ) : null}
           </div>
 
+          <div
+            id="panel-ask"
+            role="tabpanel"
+            aria-labelledby="tab-ask"
+            hidden={activeTab !== 'ask'}
+          >
+            {activeTab === 'ask' ? <AskTab matchId={match.id} /> : null}
+          </div>
+
           <LiveAnnouncer
             balls={balls}
             matchState={matchState}
             battingFirst={battingFirst}
             battingSecond={battingSecond}
+            summaries={summaries}
             scoredPrediction={scoredPrediction}
             chatAnnouncement={chatAnnouncement}
           />

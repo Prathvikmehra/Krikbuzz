@@ -3,22 +3,28 @@
  * Powered directly by the shared MatchState computed by the domain scoring engine.
  */
 import { InningsScore, MatchState } from '@domain/types';
+import { InningsSummaryItem } from '../api';
+import { SummaryCard } from './SummaryCard';
 
 interface ScorecardProps {
   battingFirst: string;
   battingSecond: string;
   matchState: MatchState;
+  summaries?: InningsSummaryItem[];
 }
 
 function InningsTable({
   teamName,
-  innings
+  innings,
+  summary
 }: {
   teamName: string;
   innings: InningsScore;
+  summary?: InningsSummaryItem;
 }) {
   return (
     <section className="card" aria-label={`${teamName} scorecard`}>
+      {summary ? <SummaryCard summary={summary} /> : null}
       <div className="scoreboard-head" style={{ marginBottom: '0.75rem' }}>
         <h2 style={{ margin: 0, fontSize: '1.1rem' }}>{teamName}</h2>
         <span className="tabular" style={{ fontWeight: 700 }}>
@@ -101,12 +107,27 @@ function InningsTable({
   );
 }
 
-export function Scorecard({ battingFirst, battingSecond, matchState }: ScorecardProps) {
+export function Scorecard({
+  battingFirst,
+  battingSecond,
+  matchState,
+  summaries = []
+}: ScorecardProps) {
+  const inn1Summary = summaries.find((s) => s.innings === 1);
+  const inn2Summary = summaries.find((s) => s.innings === 2);
   return (
     <div>
-      <InningsTable teamName={battingFirst} innings={matchState.innings1} />
+      <InningsTable
+        teamName={battingFirst}
+        innings={matchState.innings1}
+        summary={inn1Summary}
+      />
       {matchState.innings2 ? (
-        <InningsTable teamName={battingSecond} innings={matchState.innings2} />
+        <InningsTable
+          teamName={battingSecond}
+          innings={matchState.innings2}
+          summary={inn2Summary}
+        />
       ) : null}
     </div>
   );
