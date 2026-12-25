@@ -94,6 +94,24 @@ export interface LeaderboardResponse {
   updatedAt: string;
 }
 
+export interface AskResponse {
+  answer: string;
+  intent: string;
+  grounded: boolean;
+  refused: boolean;
+  basedOn: string;
+}
+
+export interface InningsSummaryItem {
+  matchId: string;
+  gameNo: number;
+  innings: 1 | 2;
+  headline: string;
+  highlights: [string, string, string];
+  source: 'template' | 'llm';
+  createdAt?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -283,5 +301,32 @@ export async function sendChatMessage(
   return fetchJson<{ message: ChatMessage }>(
     `/api/matches/${encodeURIComponent(matchId)}/chat`,
     { method: 'POST', token, body: { text } }
+  );
+}
+
+export async function fetchAskSuggestions(matchId: string): Promise<{ suggestions: string[] }> {
+  return fetchJson<{ suggestions: string[] }>(
+    `/api/matches/${encodeURIComponent(matchId)}/ask/suggestions`
+  );
+}
+
+export async function askMatchQuestion(
+  matchId: string,
+  question: string,
+  token?: string | null
+): Promise<AskResponse> {
+  return fetchJson<AskResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/ask`,
+    { method: 'POST', token, body: { question } }
+  );
+}
+
+export async function fetchMatchSummaries(
+  matchId: string,
+  gameNo?: number
+): Promise<{ summaries: InningsSummaryItem[] }> {
+  const qs = gameNo !== undefined ? `?gameNo=${gameNo}` : '';
+  return fetchJson<{ summaries: InningsSummaryItem[] }>(
+    `/api/matches/${encodeURIComponent(matchId)}/summaries${qs}`
   );
 }

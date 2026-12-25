@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { computeMatchState } from '@domain/score';
 import { BallDto, MatchState } from '@domain/types';
-import { ApiError, fetchMatchState, MatchDetail } from '../api';
+import { ApiError, fetchMatchState, fetchMatchSummaries, InningsSummaryItem, MatchDetail } from '../api';
 import { dtoToBallInput } from '../format';
 import {
   ConnectionStatus,
@@ -15,6 +15,7 @@ import {
 } from '../net/socket';
 import { ChatMessage } from './chatReducer';
 import { feedReducer, initialFeedState } from './reducer';
+import { mergeInningsSummary, mergeSummaryList } from './summaryMerge';
 
 export interface UseMatchFeedResult {
   loading: boolean;
@@ -26,6 +27,7 @@ export interface UseMatchFeedResult {
   balls: BallDto[];
   matchState: MatchState | null;
   status: ConnectionStatus;
+  summaries: InningsSummaryItem[];
   lastOverScored: (OverScoredMessage & { eventKey: number }) | null;
   liveLeaderboard: LeaderboardMessage | null;
   incomingChat: ChatMessage | null;
@@ -49,6 +51,7 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
   );
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardMessage | null>(null);
   const [incomingChat, setIncomingChat] = useState<ChatMessage | null>(null);
+  const [summaries, setSummaries] = useState<InningsSummaryItem[]>([]);
   const [caughtUpCount, setCaughtUpCount] = useState(0);
   const overEventCounterRef = useRef(0);
 
@@ -74,6 +77,13 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
       });
       lastSeqRef.current = snap.latestSeq;
       setLoading(false);
+      void fetchMatchSummaries(matchId, snap.gameNo)
+        .then((res) => {
+          setSummaries((prev) => mergeSummaryList(prev, res.summaries));
+        })
+        .catch(() => {
+          // Non-critical initial summary fetch; live summaries still stream over WebSocket.
+        });
       return true;
     } catch (err) {
       const apiErr =
@@ -89,6 +99,7 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     socketRef.current?.dispose();
     socketRef.current = null;
     setMatch(null);
+    setSummaries([]);
     setLoading(true);
     setError(null);
     dispatch({ type: 'init', gameNo: 1, gameBalls: [], latestSeq: 0 });
@@ -120,6 +131,24 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
               text: msg.text,
               createdAt: msg.createdAt
             });
+          } else if (msg.type === 'commentary') {
+            dispatch({
+              type: 'commentary',
+              ballSeq: msg.ballSeq,
+              text: msg.text,
+              source: msg.source
+            });
+          } else if (msg.type === 'innings_summary') {
+            setSummaries((prev) =>
+              mergeInningsSummary(prev, {
+                matchId: msg.matchId,
+                gameNo: msg.gameNo,
+                innings: msg.innings,
+                headline: msg.headline,
+                highlights: msg.highlights,
+                source: msg.source
+              })
+            );
           }
         },
         onCaughtUp: () => {
@@ -214,6 +243,11 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     setResyncNonce((n) => n + 1);
   }, []);
 
+  const currentSummaries = useMemo(
+    () => summaries.filter((s) => s.gameNo === feed.gameNo),
+    [summaries, feed.gameNo]
+  );
+
   return {
     loading,
     error,
@@ -224,6 +258,7 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     balls: feed.balls,
     matchState,
     status,
+    summaries: currentSummaries,
     lastOverScored,
     liveLeaderboard,
     incomingChat,

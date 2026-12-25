@@ -86,4 +86,43 @@ describe('feedReducer', () => {
     expect(nextGame.balls).toHaveLength(1);
     expect(nextGame.balls[0].seq).toBe(11);
   });
+
+  it('applies commentary immediately or buffers out-of-order commentary until the ball arrives', () => {
+    let state = feedReducer(initialFeedState, {
+      type: 'init',
+      gameNo: 1,
+      gameBalls: [makeDto({ seq: 1 })],
+      latestSeq: 1
+    });
+
+    // In-order commentary updates an already-present ball.
+    state = feedReducer(state, {
+      type: 'commentary',
+      ballSeq: 1,
+      text: 'Clipped off the pads for a single.',
+      source: 'llm'
+    });
+    expect(state.balls[0].commentary).toBe('Clipped off the pads for a single.');
+    expect(state.balls[0].commentarySource).toBe('llm');
+
+    // Out-of-order commentary arriving BEFORE seq=2 is buffered and attached when ball seq=2 arrives.
+    state = feedReducer(state, {
+      type: 'commentary',
+      ballSeq: 2,
+      text: 'FOUR! Cracked through the gap.',
+      source: 'template'
+    });
+    expect(state.pendingCommentary[2]).toEqual({
+      text: 'FOUR! Cracked through the gap.',
+      source: 'template'
+    });
+
+    state = feedReducer(state, {
+      type: 'ball',
+      dto: makeDto({ seq: 2, delivery: 2, runsBat: 4, totalRuns: 4 })
+    });
+    expect(state.balls[1].commentary).toBe('FOUR! Cracked through the gap.');
+    expect(state.balls[1].commentarySource).toBe('template');
+    expect(state.pendingCommentary[2]).toBeUndefined();
+  });
 });

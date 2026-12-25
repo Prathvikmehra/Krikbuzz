@@ -1,26 +1,53 @@
 /**
- * Pure feed state reducer for deduplicating, ordering, and rolling over live cricket balls.
- * Flags needsResync whenever a sequence gap is detected so the hook can refetch /state.
+ * Pure feed state reducer for deduplicating, ordering, rolling over balls, and merging commentary.
+ * Buffers out-of-order commentary events in a small map until their matching ball arrives.
  */
 import { BallDto } from '@domain/types';
+
+export interface PendingCommentary {
+  text: string;
+  source: 'template' | 'llm';
+}
 
 export interface FeedState {
   gameNo: number;
   balls: BallDto[];
   lastSeq: number;
   needsResync: boolean;
+  pendingCommentary: Record<number, PendingCommentary>;
 }
 
 export type FeedAction =
   | { type: 'init'; gameNo: number; gameBalls: BallDto[]; latestSeq: number }
-  | { type: 'ball'; dto: BallDto };
+  | { type: 'ball'; dto: BallDto }
+  | { type: 'commentary'; ballSeq: number; text: string; source: 'template' | 'llm' };
 
 export const initialFeedState: FeedState = {
   gameNo: 1,
   balls: [],
   lastSeq: 0,
-  needsResync: false
+  needsResync: false,
+  pendingCommentary: {}
 };
+
+function attachPendingCommentary(
+  dto: BallDto,
+  pendingMap: Record<number, PendingCommentary>
+): { ball: BallDto; nextPending: Record<number, PendingCommentary> } {
+  const pending = pendingMap[dto.seq];
+  if (!pending) {
+    return { ball: dto, nextPending: pendingMap };
+  }
+  const rest = { ...pendingMap };
+  delete rest[dto.seq];
+  if (dto.commentary) {
+    return { ball: dto, nextPending: rest };
+  }
+  return {
+    ball: { ...dto, commentary: pending.text, commentarySource: pending.source },
+    nextPending: rest
+  };
+}
 
 export function feedReducer(state: FeedState, action: FeedAction): FeedState {
   if (action.type === 'init') {
@@ -30,19 +57,46 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       gameNo: action.gameNo,
       balls: action.gameBalls,
       lastSeq: Math.max(action.latestSeq, tailSeq),
-      needsResync: false
+      needsResync: false,
+      pendingCommentary: {}
     };
   }
 
-  const dto = action.dto;
+  if (action.type === 'commentary') {
+    const idx = state.balls.findIndex((b) => b.seq === action.ballSeq);
+    if (idx === -1) {
+      const entries = Object.entries(state.pendingCommentary);
+      const nextPending =
+        entries.length >= 200
+          ? Object.fromEntries(entries.slice(-199))
+          : { ...state.pendingCommentary };
+      nextPending[action.ballSeq] = { text: action.text, source: action.source };
+      return { ...state, pendingCommentary: nextPending };
+    }
 
-  if (dto.seq <= state.lastSeq) {
+    const existing = state.balls[idx];
+    if (existing.commentary === action.text && existing.commentarySource === action.source) {
+      return state;
+    }
+    const nextBalls = [...state.balls];
+    nextBalls[idx] = {
+      ...existing,
+      commentary: action.text,
+      commentarySource: action.source
+    };
+    return { ...state, balls: nextBalls };
+  }
+
+  const rawDto = action.dto;
+  if (rawDto.seq <= state.lastSeq) {
     return state;
   }
 
-  if (state.lastSeq > 0 && dto.seq > state.lastSeq + 1) {
+  if (state.lastSeq > 0 && rawDto.seq > state.lastSeq + 1) {
     return { ...state, needsResync: true };
   }
+
+  const { ball: dto, nextPending } = attachPendingCommentary(rawDto, state.pendingCommentary);
 
   if (
     dto.gameNo > state.gameNo &&
@@ -54,7 +108,8 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       gameNo: dto.gameNo,
       balls: [dto],
       lastSeq: dto.seq,
-      needsResync: false
+      needsResync: false,
+      pendingCommentary: nextPending
     };
   }
 
@@ -62,6 +117,7 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
     gameNo: Math.max(state.gameNo, dto.gameNo),
     balls: [...state.balls, dto],
     lastSeq: dto.seq,
-    needsResync: false
+    needsResync: false,
+    pendingCommentary: nextPending
   };
 }

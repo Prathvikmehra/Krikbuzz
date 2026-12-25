@@ -31,7 +31,30 @@ export interface ChatRoomEvent extends ChatMessage {
   type: 'chat';
 }
 
-export type RoomIncomingMessage = OverScoredMessage | LeaderboardMessage | ChatRoomEvent;
+export interface CommentaryRoomEvent {
+  type: 'commentary';
+  matchId: string;
+  ballSeq: number;
+  text: string;
+  source: 'template' | 'llm';
+}
+
+export interface InningsSummaryRoomEvent {
+  type: 'innings_summary';
+  matchId: string;
+  gameNo: number;
+  innings: 1 | 2;
+  headline: string;
+  highlights: [string, string, string];
+  source: 'template' | 'llm';
+}
+
+export type RoomIncomingMessage =
+  | OverScoredMessage
+  | LeaderboardMessage
+  | ChatRoomEvent
+  | CommentaryRoomEvent
+  | InningsSummaryRoomEvent;
 
 export type WsIncomingMessage =
   | { type: 'hello'; matchId: string; gameNo: number; latestSeq: number; serverTime: number }
@@ -172,6 +195,8 @@ export class MatchSocket {
           case 'over_scored':
           case 'leaderboard':
           case 'chat':
+          case 'commentary':
+          case 'innings_summary':
             this.opts.onRoomMessage?.(msg);
             break;
           case 'hello':
