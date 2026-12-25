@@ -46,4 +46,21 @@ describe('ws/RingBuffer', () => {
     expect(ring.getSince(99)).toEqual([]);
     expect(ring.getSince(4, 2)?.map((e) => e.seq)).toEqual([5, 6]);
   });
+
+  it('updates cached commentary in-place so replay entries include commentary', () => {
+    const ring = new RingBuffer(4);
+    ring.loadContiguous([entry(10), entry(11)]);
+
+    expect(ring.updateCommentary(11, 'FOUR! Shot of the day.', 'llm')).toBe(true);
+    expect(ring.updateCommentary(99, 'missing', 'template')).toBe(false);
+
+    const replayed = ring.getSince(9);
+    expect(replayed).toHaveLength(2);
+    const updated = JSON.parse(replayed![1].json) as {
+      commentary?: string;
+      commentarySource?: string;
+    };
+    expect(updated.commentary).toBe('FOUR! Shot of the day.');
+    expect(updated.commentarySource).toBe('llm');
+  });
 });

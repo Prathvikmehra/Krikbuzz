@@ -42,7 +42,30 @@ export interface ChatRoomMessage {
   createdAt: string;
 }
 
-export type RoomMessage = OverScoredRoomMessage | LeaderboardRoomMessage | ChatRoomMessage;
+export interface CommentaryRoomMessage {
+  type: 'commentary';
+  matchId: string;
+  ballSeq: number;
+  text: string;
+  source: 'template' | 'llm';
+}
+
+export interface InningsSummaryRoomMessage {
+  type: 'innings_summary';
+  matchId: string;
+  gameNo: number;
+  innings: 1 | 2;
+  headline: string;
+  highlights: [string, string, string];
+  source: 'template' | 'llm';
+}
+
+export type RoomMessage =
+  | OverScoredRoomMessage
+  | LeaderboardRoomMessage
+  | ChatRoomMessage
+  | CommentaryRoomMessage
+  | InningsSummaryRoomMessage;
 
 class RoomEventBus extends EventEmitter {
   publishRoom(matchId: string, message: RoomMessage): boolean {

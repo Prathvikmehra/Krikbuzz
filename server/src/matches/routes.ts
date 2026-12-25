@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../auth/middleware';
+import { WarmMatchTracker } from '../commentary/warm';
 import { AppConfig } from '../config';
 import { ballRowToInput, toBallDto } from '../domain/dto';
 import { computeMatchState } from '../domain/score';
@@ -30,7 +31,10 @@ const simulateBodySchema = z.object({
 const DEFAULT_BALL_LIMIT = 1000;
 const MAX_BALL_LIMIT = 2000;
 
-export function createMatchesRouter(config: AppConfig): Router {
+export function createMatchesRouter(
+  config: AppConfig,
+  deps: { warmTracker?: WarmMatchTracker } = {}
+): Router {
   const router = Router();
 
   router.get('/', async (_req, res, next) => {
@@ -81,6 +85,7 @@ export function createMatchesRouter(config: AppConfig): Router {
       if (!row) {
         throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${req.params.id}' not found`);
       }
+      deps.warmTracker?.markHttpRead(row.id);
       const balls = await getBallsForGame(row.id, row.current_game_no);
       const order = battingOrderForGame(row.team_a, row.team_b, row.current_game_no);
       const state = computeMatchState(balls.map(ballRowToInput), {
@@ -103,6 +108,7 @@ export function createMatchesRouter(config: AppConfig): Router {
       if (!row) {
         throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${req.params.id}' not found`);
       }
+      deps.warmTracker?.markHttpRead(row.id);
       const balls = await getBallsForGame(row.id, row.current_game_no);
       const order = battingOrderForGame(row.team_a, row.team_b, row.current_game_no);
       const state = computeMatchState(balls.map(ballRowToInput), {
@@ -149,6 +155,7 @@ export function createMatchesRouter(config: AppConfig): Router {
       if (!row) {
         throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${req.params.id}' not found`);
       }
+      deps.warmTracker?.markHttpRead(row.id);
 
       const { rows, hasMore, oldestSeq } = await getBallsSince(row.id, since, limit);
       res.json({

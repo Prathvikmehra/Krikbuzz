@@ -6,12 +6,14 @@ import http from 'http';
 import { Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { AppConfig } from '../config';
+import { WarmMatchTracker } from '../commentary/warm';
 import { ballBus } from '../domain/events';
 import { BallDto } from '../domain/types';
 import { logger } from '../logger';
 import { findMatchById } from '../matches/repo';
 import { roomBus, RoomMessage } from '../rooms/roomBus';
 import { MatchHistoryStore } from './history';
+import { LiveBallMessage } from './protocol';
 
 const HEARTBEAT_MS = 15_000;
 const STATS_MS = 30_000;
@@ -47,6 +49,7 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string, body: str
 
 export interface StartHubOptions {
   maxBufferedBytes?: number;
+  warmTracker?: WarmMatchTracker;
 }
 
 export async function startHub(
@@ -55,6 +58,7 @@ export async function startHub(
   options: StartHubOptions = {}
 ): Promise<WsHubController> {
   const maxBufferedBytes = options.maxBufferedBytes ?? MAX_BUFFERED_BYTES;
+  const warmTracker = options.warmTracker;
   const history = new MatchHistoryStore(config.WS_RING_SIZE);
   await history.preloadLiveMatches();
 
@@ -75,6 +79,7 @@ export async function startHub(
     const room = rooms.get(client.matchId);
     if (room) {
       room.delete(client);
+      warmTracker?.setRoomCount(client.matchId, room.size);
       if (room.size === 0) {
         rooms.delete(client.matchId);
       }
@@ -235,8 +240,9 @@ export async function startHub(
   };
 
   const onBall = (dto: BallDto): void => {
-    const json = JSON.stringify({ ...dto, emittedAt: Date.now() });
-    history.onLiveBall(dto, json);
+    const msg: LiveBallMessage = { ...dto, emittedAt: Date.now() };
+    const json = JSON.stringify(msg);
+    history.onLiveBall(dto, json, msg);
 
     const room = rooms.get(dto.matchId);
     if (!room) return;
@@ -248,6 +254,10 @@ export async function startHub(
   };
 
   const onRoom = (matchId: string, message: RoomMessage): void => {
+    if (message.type === 'commentary') {
+      history.updateBallCommentary(message.matchId, message.ballSeq, message.text, message.source);
+    }
+
     const room = rooms.get(matchId);
     if (!room) return;
 
@@ -336,6 +346,7 @@ export async function startHub(
         }
         room.add(client);
         allClients.add(client);
+        warmTracker?.setRoomCount(matchId, room.size);
 
         ws.on('pong', () => {
           client.isAlive = true;

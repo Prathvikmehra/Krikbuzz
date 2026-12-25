@@ -18,7 +18,8 @@ function rowToRingEntry(row: BallRow): RingEntry {
   return {
     seq: dto.seq,
     gameNo: dto.gameNo,
-    json: JSON.stringify(msg)
+    json: JSON.stringify(msg),
+    dto: msg
   };
 }
 
@@ -70,15 +71,21 @@ export class MatchHistoryStore {
     }
   }
 
-  onLiveBall(dto: BallDto, json: string): void {
+  onLiveBall(dto: BallDto, json: string, liveMsg?: LiveBallMessage): void {
     const ring = this.getOrCreateRing(dto.matchId);
+    const entry: RingEntry = {
+      seq: dto.seq,
+      gameNo: dto.gameNo,
+      json,
+      dto: liveMsg
+    };
     // If ring has never been loaded and receives seq=1, mark contiguous first by calling loadContiguous if empty.
     if (ring.size === 0 && !ring.isContiguous && dto.seq === 1) {
-      ring.loadContiguous([{ seq: dto.seq, gameNo: dto.gameNo, json }]);
+      ring.loadContiguous([entry]);
       return;
     }
 
-    const ok = ring.push({ seq: dto.seq, gameNo: dto.gameNo, json });
+    const ok = ring.push(entry);
     if (!ok) {
       logger.warn(
         { matchId: dto.matchId, seq: dto.seq, ringLastSeq: ring.lastSeq },
@@ -87,6 +94,17 @@ export class MatchHistoryStore {
       ring.clear();
       void this.refillRing(dto.matchId);
     }
+  }
+
+  updateBallCommentary(
+    matchId: string,
+    seq: number,
+    commentary: string,
+    commentarySource: 'template' | 'llm'
+  ): boolean {
+    const ring = this.rings.get(matchId);
+    if (!ring) return false;
+    return ring.updateCommentary(seq, commentary, commentarySource);
   }
 
   async getBallsSince(matchId: string, since: number, max = 5000): Promise<RingEntry[]> {

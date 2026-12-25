@@ -2,10 +2,13 @@
  * Bounded per-match in-memory ring buffer for pre-serialized ball messages.
  * Serves reconnect storms from RAM when contiguous and refuses to serve any sequence hole.
  */
+import { BallDto } from '../domain/types';
+
 export interface RingEntry {
   seq: number;
   gameNo: number;
   json: string;
+  dto?: BallDto & { emittedAt: number };
 }
 
 export class RingBuffer {
@@ -71,6 +74,29 @@ export class RingBuffer {
   clear(): void {
     this.entries = [];
     this.contiguous = false;
+  }
+
+  // Updates cached commentary in-place so reconnect replays include the latest commentary line.
+  updateCommentary(seq: number, commentary: string, commentarySource: 'template' | 'llm'): boolean {
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const entry = this.entries[i];
+      if (entry.seq === seq) {
+        const parsed =
+          entry.dto ?? (JSON.parse(entry.json) as BallDto & { emittedAt: number });
+        const updated = {
+          ...parsed,
+          commentary,
+          commentarySource
+        };
+        entry.dto = updated;
+        entry.json = JSON.stringify(updated);
+        return true;
+      }
+      if (entry.seq < seq) {
+        break;
+      }
+    }
+    return false;
   }
 
   // Returns null if the ring cannot guarantee complete coverage starting at since + 1.
