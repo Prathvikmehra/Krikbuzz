@@ -1,20 +1,21 @@
 /**
- * Home screen listing live and upcoming matches from GET /api/matches.
- * Handles loading skeleton, empty state, and retryable error state.
+ * Home screen displaying the broadcast intro strip, featured live match card, and upcoming fixture grid.
+ * Recomputes upcoming match countdowns every 30 seconds while visible and handles offline cache states.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, fetchMatchesWithMeta, MatchSummary, SwCacheMeta } from '../api';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
+import { Chip, Skeleton } from './kit';
 import { MatchCard } from './MatchCard';
 import { OfflineBanner } from './OfflineBanner';
-import { Skeleton } from './Skeleton';
 
 export function MatchList() {
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [cacheMeta, setCacheMeta] = useState<SwCacheMeta>({ stale: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,37 +47,67 @@ export function MatchList() {
     return () => window.removeEventListener('online', onOnline);
   }, [cacheMeta.stale, error, load]);
 
-  if (loading) {
-    return (
-      <div>
-        <h1 style={{ marginTop: 0 }}>Matches</h1>
-        <Skeleton label="Loading matches" />
-        <Skeleton label="Loading matches" />
-      </div>
-    );
-  }
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
-  if (error) {
-    return (
-      <div>
-        <h1 style={{ marginTop: 0 }}>Matches</h1>
-        <ErrorState message={error.message} onRetry={() => void load()} />
-      </div>
-    );
-  }
+  const featuredLive = matches.find((m) => m.status === 'live') ?? null;
+  const otherMatches = featuredLive
+    ? matches.filter((m) => m.id !== featuredLive.id)
+    : matches;
 
   return (
     <section aria-label="Matches">
-      <h1 style={{ marginTop: 0 }}>Matches</h1>
+      <div className="home-intro">
+        <h1 className="home-headline">Every ball. Every fan. Live.</h1>
+        <p className="home-subtext">
+          Ball-by-ball updates, grounded AI commentary, live over predictions, and fan chat in one fast match centre.
+        </p>
+        <div className="home-features" aria-label="Highlights">
+          <Chip tone="brand">Ball-by-ball</Chip>
+          <Chip tone="neutral">AI commentary</Chip>
+          <Chip tone="gold">Predict and win</Chip>
+          <Chip tone="four">Ask the match</Chip>
+        </div>
+      </div>
+
       {cacheMeta.stale ? <OfflineBanner savedAt={cacheMeta.savedAt} /> : null}
-      {matches.length === 0 ? (
+
+      {loading ? (
+        <div>
+          <Skeleton label="Loading matches" />
+          <Skeleton label="Loading matches" />
+        </div>
+      ) : error ? (
+        <ErrorState message={error.message} onRetry={() => void load()} />
+      ) : matches.length === 0 ? (
         <EmptyState message="No matches right now" />
       ) : (
-        <div className="match-grid">
-          {matches.map((m) => (
-            <MatchCard key={m.id} match={m} />
-          ))}
-        </div>
+        <>
+          {featuredLive ? (
+            <div style={{ marginBottom: 'var(--space-4)' }}>
+              <MatchCard match={featuredLive} featured nowMs={nowMs} />
+            </div>
+          ) : null}
+
+          {otherMatches.length > 0 ? (
+            <>
+              <h2 className="home-section-title label-caps">
+                {featuredLive ? 'More matches' : 'Matches'}
+              </h2>
+              <div className="match-grid">
+                {otherMatches.map((m) => (
+                  <MatchCard key={m.id} match={m} nowMs={nowMs} />
+                ))}
+              </div>
+            </>
+          ) : null}
+        </>
       )}
     </section>
   );
