@@ -166,7 +166,11 @@ export class MatchHealer {
     });
   }
 
-  async reconcileAll(force: boolean, emitEntry: (entry: RingEntry) => void): Promise<void> {
+  async reconcileAll(
+    force: boolean,
+    emitEntry: (entry: RingEntry) => void,
+    staleOverrideMs?: number
+  ): Promise<void> {
     let rows: Array<{ id: string; last_seq: string }>;
     try {
       const res = await query<{ id: string; last_seq: string }>(
@@ -178,13 +182,14 @@ export class MatchHealer {
       return;
     }
 
+    const effectiveStaleMs = staleOverrideMs ?? this.staleMs;
     for (const row of rows) {
       const dbLast = Number(row.last_seq);
       const localLast = this.lastSeqByMatch.get(row.id) ?? 0;
       if (dbLast <= localLast) continue;
 
       const elapsed = this.now() - (this.lastIngestAt.get(row.id) ?? 0);
-      if (!force && elapsed < this.staleMs) {
+      if (!force && elapsed < effectiveStaleMs) {
         continue;
       }
 

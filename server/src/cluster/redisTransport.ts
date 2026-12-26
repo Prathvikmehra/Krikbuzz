@@ -28,6 +28,8 @@ export class RedisTransport implements ClusterTransport {
   private readonly sub: Redis;
   private readonly handlers = new Set<(env: ClusterEnvelope) => void>();
   private readonly reconnectCbs = new Set<() => void>();
+  private readonly statusCbs = new Set<(status: TransportStatus) => void>();
+  private lastKnownStatus: TransportStatus = 'down';
   private closing = false;
   private subConnectedOnce = false;
   private publishErrorCount = 0;
@@ -39,9 +41,20 @@ export class RedisTransport implements ClusterTransport {
 
     this.pub.on('error', (err) => {
       this.warnThrottled('Redis publisher error', err);
+      this.notifyStatusChange();
+    });
+    this.pub.on('ready', () => {
+      this.notifyStatusChange();
+    });
+    this.pub.on('close', () => {
+      this.notifyStatusChange();
     });
     this.sub.on('error', (err) => {
       this.warnThrottled('Redis subscriber error', err);
+      this.notifyStatusChange();
+    });
+    this.sub.on('close', () => {
+      this.notifyStatusChange();
     });
 
     this.sub.on('ready', () => {
@@ -66,12 +79,22 @@ export class RedisTransport implements ClusterTransport {
     }
   }
 
+  private notifyStatusChange(): void {
+    const next = this.status();
+    if (next === this.lastKnownStatus) return;
+    this.lastKnownStatus = next;
+    for (const cb of Array.from(this.statusCbs)) {
+      cb(next);
+    }
+  }
+
   private async handleSubReady(): Promise<void> {
     if (this.closing) return;
     try {
       await this.sub.subscribe(CLUSTER_CHANNEL);
       const isReconnect = this.subConnectedOnce;
       this.subConnectedOnce = true;
+      this.notifyStatusChange();
       if (isReconnect) {
         logger.info({ channel: CLUSTER_CHANNEL }, 'Redis subscriber reconnected; triggering heal');
         for (const cb of Array.from(this.reconnectCbs)) {
@@ -104,6 +127,13 @@ export class RedisTransport implements ClusterTransport {
 
   onReconnect(cb: () => void): void {
     this.reconnectCbs.add(cb);
+  }
+
+  onStatusChange(cb: (status: TransportStatus) => void): () => void {
+    this.statusCbs.add(cb);
+    return () => {
+      this.statusCbs.delete(cb);
+    };
   }
 
   status(): TransportStatus {

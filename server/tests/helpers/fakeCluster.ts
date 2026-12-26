@@ -10,6 +10,7 @@ interface NodeEndpoint {
   instanceId: string;
   handlers: Set<(env: ClusterEnvelope) => void>;
   reconnects: Set<() => void>;
+  statusChanges: Set<(status: TransportStatus) => void>;
 }
 
 export class FakeCluster {
@@ -25,7 +26,8 @@ export class FakeCluster {
     const endpoint: NodeEndpoint = {
       instanceId,
       handlers: new Set(),
-      reconnects: new Set()
+      reconnects: new Set(),
+      statusChanges: new Set()
     };
     this.nodes.set(instanceId, endpoint);
 
@@ -39,9 +41,16 @@ export class FakeCluster {
       onReconnect: (cb) => {
         endpoint.reconnects.add(cb);
       },
+      onStatusChange: (cb) => {
+        endpoint.statusChanges.add(cb);
+        return () => {
+          endpoint.statusChanges.delete(cb);
+        };
+      },
       close: async () => {
         endpoint.handlers.clear();
         endpoint.reconnects.clear();
+        endpoint.statusChanges.clear();
         this.nodes.delete(instanceId);
       },
       status: (): TransportStatus => (this.down ? 'down' : 'connected')
@@ -70,6 +79,14 @@ export class FakeCluster {
   setDown(isDown: boolean): void {
     const wasDown = this.down;
     this.down = isDown;
+    if (wasDown !== isDown) {
+      const nextStatus: TransportStatus = isDown ? 'down' : 'connected';
+      for (const node of this.nodes.values()) {
+        for (const cb of node.statusChanges) {
+          cb(nextStatus);
+        }
+      }
+    }
     if (wasDown && !isDown) {
       for (const node of this.nodes.values()) {
         for (const cb of node.reconnects) {

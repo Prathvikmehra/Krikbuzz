@@ -266,4 +266,50 @@ describe('cluster cross-instance realtime integration', () => {
       await teardown();
     }
   });
+
+  it('adaptively polls every 1000ms when INSTANCE_COUNT > 1 and transport is down, delivering all missed balls in order within ~1.2s', async () => {
+    const bus = new FakeCluster();
+    const clusterA = bus.createFacade('inst-a');
+    const clusterB = bus.createFacade('inst-b');
+    const cfgA: AppConfig = { ...cfg, INSTANCE_ID: 'inst-a', INSTANCE_COUNT: 2, CLUSTER_RECONCILE_MS: 5000 };
+    const cfgB: AppConfig = { ...cfg, INSTANCE_ID: 'inst-b', INSTANCE_COUNT: 2, CLUSTER_RECONCILE_MS: 5000 };
+    const serverA = http.createServer(createApp(cfgA, { cluster: clusterA }));
+    const serverB = http.createServer(createApp(cfgB, { cluster: clusterB }));
+    await Promise.all([
+      new Promise<void>((r) => serverA.listen(0, r)),
+      new Promise<void>((r) => serverB.listen(0, r))
+    ]);
+    const portB = (serverB.address() as AddressInfo).port;
+    const hubA = await startHub(serverA, cfgA, { cluster: clusterA });
+    const hubB = await startHub(serverB, cfgB, { cluster: clusterB });
+
+    try {
+      const clientB = await connectClient(`ws://127.0.0.1:${portB}/ws?matchId=demo&since=0`);
+      await clientB.waitFor((m) => m.some((x) => x.type === 'caught_up'));
+
+      // Drop 3 balls on the wire, then simulate transport entering 'down' state.
+      bus.dropNext(3);
+      await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.4, clusterA); // seq 1
+      await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.4, clusterA); // seq 2
+      await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.4, clusterA); // seq 3
+
+      const t0 = Date.now();
+      bus.setDown(true);
+
+      await clientB.waitFor((m) => m.some((x) => x.type === 'ball' && x.seq === 3), 2500);
+      const latencyMs = Date.now() - t0;
+      expect(latencyMs).toBeLessThanOrEqual(1800);
+      expect(clientB.messages.filter((m) => m.type === 'ball').map((m) => m.seq)).toEqual([1, 2, 3]);
+      clientB.ws.close();
+    } finally {
+      await hubA.close();
+      await hubB.close();
+      await Promise.all([
+        new Promise<void>((r) => serverA.close(() => r())),
+        new Promise<void>((r) => serverB.close(() => r()))
+      ]);
+      await clusterA.close();
+      await clusterB.close();
+    }
+  });
 });

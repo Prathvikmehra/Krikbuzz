@@ -80,6 +80,14 @@ export async function startHub(
   const warmTracker = options.warmTracker;
   const cluster = options.cluster ?? getCluster();
   const reconcileMs = options.reconcileMs ?? config.CLUSTER_RECONCILE_MS;
+  const isDegradedMultiInstance = (): boolean =>
+    config.INSTANCE_COUNT > 1 && cluster.status() !== 'connected';
+  const getReconcileIntervalMs = (): number => {
+    if (isDegradedMultiInstance()) {
+      return Math.min(reconcileMs, 1000);
+    }
+    return reconcileMs;
+  };
   const reconcileStaleMs =
     options.reconcileStaleMs ?? (reconcileMs < 3000 ? 0 : 3000);
 
@@ -473,11 +481,31 @@ export async function startHub(
     logger.info({ totalConnections: allClients.size, rooms: counts }, 'WebSocket hub stats');
   }, STATS_MS);
 
-  const reconcileTimer = setInterval(() => {
+  let reconcileTimer: NodeJS.Timeout | null = null;
+  const scheduleReconcile = (): void => {
+    if (shuttingDown) return;
+    if (reconcileTimer) clearTimeout(reconcileTimer);
+    reconcileTimer = setTimeout(() => {
+      if (shuttingDown) return;
+      const degraded = isDegradedMultiInstance();
+      void healer
+        .reconcileAll(
+          false,
+          emitBallEntry,
+          degraded ? (options.reconcileStaleMs ?? 0) : undefined
+        )
+        .finally(() => {
+          scheduleReconcile();
+        });
+    }, getReconcileIntervalMs());
+  };
+  scheduleReconcile();
+
+  const offStatus = cluster.onStatusChange(() => {
     if (!shuttingDown) {
-      void healer.reconcileAll(false, emitBallEntry);
+      scheduleReconcile();
     }
-  }, reconcileMs);
+  });
 
   const getStats = (): WsHubStats => {
     const roomStats: Record<string, RoomStatusInfo> = {};
@@ -502,7 +530,8 @@ export async function startHub(
     shuttingDown = true;
     clearInterval(hbTimer);
     clearInterval(statsTimer);
-    clearInterval(reconcileTimer);
+    if (reconcileTimer) clearTimeout(reconcileTimer);
+    offStatus();
     offBall();
     offRoom();
     server.off('upgrade', onUpgrade);

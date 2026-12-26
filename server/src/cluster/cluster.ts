@@ -101,6 +101,10 @@ export class ClusterFacade {
     this.transport.onReconnect?.(cb);
   }
 
+  onStatusChange(cb: (status: TransportStatus) => void): () => void {
+    return this.transport.onStatusChange?.(cb) ?? (() => {});
+  }
+
   status(): TransportStatus {
     return this.transport.status();
   }

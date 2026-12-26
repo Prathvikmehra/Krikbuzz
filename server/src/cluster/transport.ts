@@ -10,6 +10,7 @@ export interface ClusterTransport {
   publish(env: ClusterEnvelope): Promise<void>;
   subscribe(handler: (env: ClusterEnvelope) => void): void;
   onReconnect?: (cb: () => void) => void;
+  onStatusChange?: (cb: (status: TransportStatus) => void) => () => void;
   close(): Promise<void>;
   status(): TransportStatus;
 }
