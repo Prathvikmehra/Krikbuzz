@@ -1,8 +1,14 @@
 /**
  * Google Gemini REST generateContent provider using built-in fetch and AbortController.
- * Passes the API key in x-goog-api-key so secrets never appear in request URLs or logs.
+ * Passes x-goog-api-key header cleanly and extracts total token usage when reported.
  */
-import { LlmCallError, LlmProvider, LlmRequest, parseRetryAfterHeader } from './types';
+import {
+  LlmCallError,
+  LlmCompletion,
+  LlmProvider,
+  LlmRequest,
+  parseRetryAfterHeader
+} from './types';
 
 export class GeminiProvider implements LlmProvider {
   readonly name = 'gemini';
@@ -13,6 +19,11 @@ export class GeminiProvider implements LlmProvider {
   ) {}
 
   async complete(req: LlmRequest): Promise<string> {
+    const res = await this.completeWithUsage(req);
+    return res.text;
+  }
+
+  async completeWithUsage(req: LlmRequest): Promise<LlmCompletion> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), req.timeoutMs);
 
@@ -51,13 +62,22 @@ export class GeminiProvider implements LlmProvider {
 
       const data = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: {
+          totalTokenCount?: number;
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+        };
       };
       const parts = data.candidates?.[0]?.content?.parts ?? [];
       const text = parts.map((p) => p.text ?? '').join('');
       if (text.length === 0) {
         throw new LlmCallError('Gemini returned empty completion');
       }
-      return text;
+      const usage = data.usageMetadata;
+      const tokens =
+        usage?.totalTokenCount ??
+        ((usage?.promptTokenCount ?? 0) + (usage?.candidatesTokenCount ?? 0) || undefined);
+      return { text, tokens };
     } catch (err) {
       if (err instanceof LlmCallError) throw err;
       if (err instanceof Error && err.name === 'AbortError') {

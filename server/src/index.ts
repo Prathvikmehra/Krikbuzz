@@ -23,6 +23,7 @@ async function main(): Promise<void> {
   await seedDatabase(config);
 
   const llmRouter = createLlmRouterFromConfig(config);
+  await llmRouter.initPersistence();
   const warmTracker = new WarmMatchTracker(config.COMMENTARY_WARM_SECONDS);
   const commentaryService = new CommentaryService(llmRouter, warmTracker, {
     queueMax: config.COMMENTARY_QUEUE_MAX,
@@ -42,9 +43,12 @@ async function main(): Promise<void> {
   });
 
   const hub: WsHubController = await startHub(server, config, { warmTracker });
-  const statsTimer = setInterval(() => {
-    logger.debug({ llmStats: llmRouter.llmStats() }, 'LLM stats');
+  const syncUsageTimer = setInterval(() => {
+    void llmRouter.syncFromStore();
   }, 60_000);
+  const statsTimer = setInterval(() => {
+    logger.info({ llm: llmRouter.getPublicStatus(), llmStats: llmRouter.llmStats() }, 'LLM usage summary');
+  }, 10 * 60_000);
 
   let simulator: SimulatorController | null = null;
   if (config.SIM_AUTOSTART) {
@@ -56,6 +60,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'Shutting down gracefully');
+    clearInterval(syncUsageTimer);
     clearInterval(statsTimer);
     registerOnBallCommitted(null);
 

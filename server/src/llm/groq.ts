@@ -1,8 +1,14 @@
 /**
  * Groq OpenAI-compatible chat completions provider using built-in fetch and AbortController.
- * Sends Bearer GROQ_API_KEY and requests json_object output when req.json is true.
+ * Supports gpt-oss reasoning_effort=low, json_object mode, and extracts token usage counts.
  */
-import { LlmCallError, LlmProvider, LlmRequest, parseRetryAfterHeader } from './types';
+import {
+  LlmCallError,
+  LlmCompletion,
+  LlmProvider,
+  LlmRequest,
+  parseRetryAfterHeader
+} from './types';
 
 export class GroqProvider implements LlmProvider {
   readonly name = 'groq';
@@ -13,6 +19,11 @@ export class GroqProvider implements LlmProvider {
   ) {}
 
   async complete(req: LlmRequest): Promise<string> {
+    const res = await this.completeWithUsage(req);
+    return res.text;
+  }
+
+  async completeWithUsage(req: LlmRequest): Promise<LlmCompletion> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), req.timeoutMs);
 
@@ -53,12 +64,16 @@ export class GroqProvider implements LlmProvider {
 
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string | null } }>;
+        usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
       };
       const content = data.choices?.[0]?.message?.content;
       if (typeof content !== 'string' || content.length === 0) {
         throw new LlmCallError('Groq returned empty completion');
       }
-      return content;
+      const u = data.usage;
+      const tokens =
+        u?.total_tokens ?? ((u?.prompt_tokens ?? 0) + (u?.completion_tokens ?? 0) || undefined);
+      return { text: content, tokens };
     } catch (err) {
       if (err instanceof LlmCallError) throw err;
       if (err instanceof Error && err.name === 'AbortError') {

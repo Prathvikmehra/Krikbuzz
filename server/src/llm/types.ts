@@ -1,6 +1,6 @@
 /**
- * Shared types for the multi-provider LLM abstraction used by moderation, commentary, and Ask.
- * Keeps provider implementations, routers, and fake test doubles cleanly decoupled.
+ * Shared types for the lane-based multi-provider LLM abstraction used across the server.
+ * Keeps provider clients, token usage, routers, and fake test doubles cleanly typed.
  */
 export type LlmPurpose = 'moderation' | 'commentary' | 'ask' | 'summary';
 export type LlmPriority = 'high' | 'low';
@@ -13,13 +13,19 @@ export interface LlmRequest {
   timeoutMs: number;
 }
 
+export interface LlmCompletion {
+  text: string;
+  tokens?: number;
+}
+
 export interface LlmProvider {
   name: string;
   complete(req: LlmRequest): Promise<string>;
+  completeWithUsage?(req: LlmRequest): Promise<LlmCompletion>;
 }
 
 export type LlmResult =
-  | { ok: true; text: string; provider: string }
+  | { ok: true; text: string; provider: string; lane?: string; tokens?: number }
   | { ok: false; reason: string };
 
 export class LlmCallError extends Error {

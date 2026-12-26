@@ -61,6 +61,13 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
     res.json({ status: 'ok' });
   });
 
+  app.get('/api/status', (_req, res) => {
+    res.json({
+      status: 'ok',
+      llm: llmRouter.getPublicStatus()
+    });
+  });
+
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/matches', createMatchesRouter(config, { warmTracker }));
   app.use('/api/matches', createPredictionRouter(config));

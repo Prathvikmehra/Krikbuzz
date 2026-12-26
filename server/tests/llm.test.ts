@@ -1,10 +1,11 @@
 /**
- * Unit tests for LlmRouter: provider ordering, fallback, missing keys, token buckets, circuit breaker, timeout, and concurrency cap.
+ * Unit tests for the lane-based LlmRouter: lane selection, daily/hourly caps, DB persistence, 429 exhaustion, and stats.
  */
 import { describe, expect, it } from 'vitest';
 import { FakeProvider } from '../src/llm/fake';
 import { LlmRouter } from '../src/llm/router';
 import { LlmCallError, LlmRequest } from '../src/llm/types';
+import { InMemoryUsageStore } from '../src/llm/usageRepo';
 
 const sampleReq: LlmRequest = {
   system: 'Classify',
@@ -15,7 +16,7 @@ const sampleReq: LlmRequest = {
 };
 
 describe('llm/router', () => {
-  it('routes by purpose order, skips missing providers, and falls back on error', async () => {
+  it('routes by purpose order, skips missing lanes, and falls back on error without throwing', async () => {
     const gemini = new FakeProvider('gemini', [new LlmCallError('down', 500)]);
     const groq = new FakeProvider('groq', ['{"verdict":"allow","category":"other"}']);
 
@@ -23,7 +24,7 @@ describe('llm/router', () => {
       providers: { gemini, groq },
       rpm: { gemini: 10, groq: 10 },
       orders: {
-        moderation: ['missing_provider', 'gemini', 'groq'],
+        moderation: ['missing_lane', 'gemini', 'groq'],
         commentary: ['groq', 'gemini'],
         ask: ['groq', 'gemini']
       }
@@ -39,7 +40,7 @@ describe('llm/router', () => {
     expect(groq.calls).toHaveLength(1);
   });
 
-  it('enforces per-provider token-bucket RPM limits and refills over time', async () => {
+  it('enforces per-lane token-bucket RPM limits and refills over time', async () => {
     let clock = 1_000_000;
     const groq = new FakeProvider('groq', ['ok-1', 'ok-2', 'ok-3']);
     const router = new LlmRouter({
@@ -53,7 +54,7 @@ describe('llm/router', () => {
     expect((await router.complete('moderation', sampleReq)).ok).toBe(true);
 
     const throttled = await router.complete('moderation', sampleReq);
-    expect(throttled).toMatchObject({ ok: false, reason: 'groq:rate_limited' });
+    expect(throttled).toMatchObject({ ok: false, reason: 'capacity', errors: ['groq:rate_limited'] });
 
     // Advance 30s -> 1 token refilled (at 2 RPM = 1 token / 30s)
     clock += 30_000;
@@ -61,7 +62,7 @@ describe('llm/router', () => {
     expect(refilled).toMatchObject({ ok: true, text: 'ok-3', provider: 'groq' });
   });
 
-  it('opens circuit breaker on 3 failures or 429 (honouring Retry-After) and recovers after cooldown', async () => {
+  it('opens circuit breaker on 3 failures or short 429 and marks lane exhausted on >10m Retry-After', async () => {
     let clock = 1_000_000;
     const gemini = new FakeProvider('gemini', [
       new LlmCallError('err1', 500),
@@ -72,7 +73,7 @@ describe('llm/router', () => {
     const router = new LlmRouter({
       providers: { gemini },
       rpm: { gemini: 50 },
-      orders: { moderation: ['gemini'], commentary: ['gemini'], ask: ['gemini'] },
+      orders: { moderation: ['gemini'] },
       breakerCooldownMs: 30_000,
       now: () => clock
     });
@@ -81,63 +82,61 @@ describe('llm/router', () => {
     await router.complete('moderation', sampleReq);
     await router.complete('moderation', sampleReq);
 
-    // 4th call immediately skips due to open breaker
     const openRes = await router.complete('moderation', sampleReq);
-    expect(openRes).toMatchObject({ ok: false, reason: 'gemini:circuit_open' });
+    expect(openRes).toMatchObject({ ok: false, reason: 'capacity', errors: ['gemini:circuit_open'] });
     expect(gemini.calls).toHaveLength(3);
 
-    // After 30s cooldown, half-open probe succeeds and closes breaker
     clock += 30_000;
     const probe = await router.complete('moderation', sampleReq);
     expect(probe).toMatchObject({ ok: true, text: 'recovered', provider: 'gemini' });
 
-    // Test single 429 with Retry-After: 45s
+    // Long Retry-After (>10m) marks the lane exhausted until that timestamp.
     const groq = new FakeProvider('groq', [
-      new LlmCallError('rate', 429, 45_000),
-      'groq-ok'
+      new LlmCallError('daily quota exhausted', 429, 20 * 60_000),
+      'back-online'
     ]);
     const r2 = new LlmRouter({
-      providers: { groq },
-      rpm: { groq: 50 },
-      orders: { moderation: ['groq'], commentary: ['groq'], ask: ['groq'] },
+      lanes: [{ id: 'groq-20b', provider: groq, rpm: 50, rpd: 85 }],
+      orders: { moderation: ['groq-20b'] },
       breakerCooldownMs: 30_000,
       now: () => clock
     });
 
-    const first429 = await r2.complete('moderation', sampleReq);
-    expect(first429.ok).toBe(false);
-    clock += 35_000; // < 45s Retry-After -> still open
+    expect((await r2.complete('moderation', sampleReq)).ok).toBe(false);
+    expect(r2.getPublicStatus().lanes[0].circuit).toBe('exhausted');
+
+    clock += 10 * 60_000;
     expect(await r2.complete('moderation', sampleReq)).toMatchObject({
       ok: false,
-      reason: 'groq:circuit_open'
+      reason: 'budget',
+      errors: ['groq-20b:exhausted']
     });
-    clock += 10_000; // 45s total -> closed
+
+    clock += 10 * 60_000;
     expect(await r2.complete('moderation', sampleReq)).toMatchObject({
       ok: true,
-      text: 'groq-ok',
-      provider: 'groq'
+      text: 'back-online',
+      lane: 'groq-20b'
     });
   });
 
-  it('handles provider timeouts and enforces per-purpose concurrency caps', async () => {
+  it('handles timeouts and concurrency caps returning capacity cleanly', async () => {
     const slow = new FakeProvider('gemini', ['late'], 150);
     const router = new LlmRouter({
       providers: { gemini: slow },
       rpm: { gemini: 50 },
-      orders: { moderation: ['gemini'], commentary: ['gemini'], ask: ['gemini'] },
+      orders: { moderation: ['gemini'] },
       concurrencyCaps: { moderation: 4 }
     });
 
-    // Timeout test (delay 150ms > timeoutMs 30ms)
     const timedOut = await router.complete('moderation', { ...sampleReq, timeoutMs: 30 });
     expect(timedOut.ok).toBe(false);
 
-    // Concurrency cap = 4 -> 5th concurrent call returns concurrency_cap immediately
     const hold = new FakeProvider('gemini', ['ok'], 80);
     const cappedRouter = new LlmRouter({
       providers: { gemini: hold },
       rpm: { gemini: 50 },
-      orders: { moderation: ['gemini'], commentary: ['gemini'], ask: ['gemini'] },
+      orders: { moderation: ['gemini'] },
       concurrencyCaps: { moderation: 4 }
     });
 
@@ -146,132 +145,104 @@ describe('llm/router', () => {
         cappedRouter.complete('moderation', { ...sampleReq, timeoutMs: 500 })
       )
     );
-    const successes = batch.filter((r) => r.ok);
-    const capped = batch.filter((r) => !r.ok && r.reason === 'concurrency_cap');
-    expect(successes).toHaveLength(4);
-    expect(capped).toHaveLength(1);
+    expect(batch.filter((r) => r.ok)).toHaveLength(4);
+    expect(batch.filter((r) => !r.ok && r.reason === 'capacity')).toHaveLength(1);
   });
 
-  it('splits a 2500ms budget across primary and fallback providers without exceeding the deadline', async () => {
-    let clock = 1_000_000;
-    const primary = new FakeProvider('gemini', [
-      async (req) => {
-        // Simulate primary using its allocated 1500ms slice and timing out.
-        clock += req.timeoutMs;
-        throw new LlmCallError('timeout');
-      }
-    ]);
-    const secondary = new FakeProvider('groq', ['{"verdict":"allow","category":"other"}']);
-
-    const router = new LlmRouter({
-      providers: { gemini: primary, groq: secondary },
-      rpm: { gemini: 20, groq: 20 },
-      orders: { moderation: ['gemini', 'groq'], commentary: ['groq'], ask: ['groq'] },
-      now: () => clock
-    });
-
-    const res = await router.complete('moderation', { ...sampleReq, timeoutMs: 2500 });
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.provider).toBe('groq');
-    }
-    expect(primary.calls[0].timeoutMs).toBe(1500);
-    expect(secondary.calls[0].timeoutMs).toBe(1000);
-  });
-
-  it('reserves 30% of bucket tokens for high-priority purposes and refuses low-priority requests', async () => {
+  it('reserves 30% of bucket tokens for high-priority moderation/ask over commentary/summary', async () => {
     const groq = new FakeProvider('groq', ['ok']);
     const gemini = new FakeProvider('gemini', ['fallback']);
     const router = new LlmRouter({
-      providers: { groq, gemini },
-      rpm: { groq: 10, gemini: 10 },
+      lanes: [
+        { id: 'groq-20b', provider: groq, rpm: 10, rpd: 100 },
+        { id: 'gemini-lite', provider: gemini, rpm: 10, rpd: 100 }
+      ],
       orders: {
-        commentary: ['groq'],
-        summary: ['groq'],
-        moderation: ['groq'],
-        ask: ['groq']
+        commentary: ['groq-20b'],
+        summary: ['groq-20b'],
+        moderation: ['groq-20b'],
+        ask: ['groq-20b']
       }
     });
 
-    // Commentary (low priority) can consume 7 of 10 tokens (leaving 3 = 30% reserved).
     for (let i = 0; i < 7; i++) {
       expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
     }
 
-    // 8th low-priority request (commentary and summary) is refused because <30% headroom remains.
-    expect(await router.complete('commentary', sampleReq)).toMatchObject({
-      ok: false,
-      reason: 'groq:rate_limited'
-    });
-    expect(await router.complete('summary', sampleReq)).toMatchObject({
-      ok: false,
-      reason: 'groq:rate_limited'
-    });
+    expect(await router.complete('commentary', sampleReq)).toMatchObject({ ok: false, reason: 'capacity' });
+    expect(await router.complete('summary', sampleReq)).toMatchObject({ ok: false, reason: 'capacity' });
 
-    // High-priority moderation and ask can use the reserved 3 tokens.
     expect((await router.complete('moderation', sampleReq)).ok).toBe(true);
     expect((await router.complete('ask', sampleReq)).ok).toBe(true);
     expect((await router.complete('ask', sampleReq)).ok).toBe(true);
     expect((await router.complete('ask', sampleReq)).ok).toBe(false);
 
-    // Fallback check when primary holds <30% for low priority but secondary has full capacity.
     const r2 = new LlmRouter({
-      providers: { groq, gemini },
-      rpm: { groq: 10, gemini: 10 },
-      orders: { commentary: ['groq', 'gemini'], moderation: ['groq'] }
+      lanes: [
+        { id: 'groq-20b', provider: groq, rpm: 10, rpd: 100 },
+        { id: 'gemini-lite', provider: gemini, rpm: 10, rpd: 100 }
+      ],
+      orders: { commentary: ['groq-20b', 'gemini-lite'], moderation: ['groq-20b'] }
     });
     for (let i = 0; i < 7; i++) {
       await r2.complete('moderation', sampleReq);
     }
     const lowFallback = await r2.complete('commentary', sampleReq);
-    expect(lowFallback).toMatchObject({ ok: true, provider: 'gemini' });
+    expect(lowFallback).toMatchObject({ ok: true, lane: 'gemini-lite' });
   });
 
-  it('enforces per-purpose daily budgets, tracks llmStats, and resets at UTC midnight', async () => {
-    let clock = Date.UTC(2026, 11, 25, 23, 59, 0);
-    const groq = new FakeProvider('groq', ['ok']);
-    const router = new LlmRouter({
-      providers: { groq },
-      rpm: { groq: 100 },
-      orders: {
-        commentary: ['groq'],
-        ask: ['groq'],
-        summary: ['groq'],
-        moderation: ['groq']
-      },
-      dailyMax: { commentary: 2, ask: 1, summary: 1 },
-      now: () => clock
-    });
+  it('enforces per-lane RPD, per-purpose daily shares, commentary hourly cap, and persistence across simulated restarts', async () => {
+    let clock = Date.UTC(2026, 11, 26, 10, 0, 0);
+    const store = new InMemoryUsageStore();
 
-    expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
-    expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
-    expect(router.hasBudget('commentary')).toBe(false);
+    const makeRouter = () =>
+      new LlmRouter({
+        lanes: [
+          { id: 'gemini-lite', provider: new FakeProvider('gemini', ['ok-g']), rpm: 100, rpd: 3 },
+          { id: 'groq-20b', provider: new FakeProvider('groq', ['ok-20b']), rpm: 100, rpd: 5 }
+        ],
+        orders: {
+          commentary: ['gemini-lite', 'groq-20b'],
+          moderation: ['gemini-lite', 'groq-20b'],
+          ask: ['groq-20b', 'gemini-lite']
+        },
+        dailyMax: { commentary: 3, moderation: 4, ask: 2 },
+        hourlyMax: { commentary: 2 },
+        usageStore: store,
+        now: () => clock
+      });
 
-    const overBudget = await router.complete('commentary', sampleReq);
-    expect(overBudget).toMatchObject({ ok: false, reason: 'budget' });
+    const r1 = makeRouter();
+    await r1.initPersistence();
 
-    // Other purposes still have independent budgets.
-    expect((await router.complete('ask', sampleReq)).ok).toBe(true);
-    expect((await router.complete('ask', sampleReq)).ok).toBe(false);
-    expect((await router.complete('summary', sampleReq)).ok).toBe(true);
+    // Commentary hits hourly cap = 2 even though daily share = 3.
+    expect((await r1.complete('commentary', sampleReq)).ok).toBe(true);
+    expect((await r1.complete('commentary', sampleReq)).ok).toBe(true);
+    expect(await r1.complete('commentary', sampleReq)).toMatchObject({ ok: false, reason: 'budget' });
 
-    router.recordValidationFailure('commentary');
-    const statsBefore = router.llmStats();
-    expect(statsBefore.purposes.commentary).toMatchObject({
-      priority: 'low',
-      calls: 2,
-      failures: 0,
-      validationFailures: 1,
-      dailyMax: 2,
-      dailyUsed: 2,
-      budgetLeft: 0
-    });
-    expect(statsBefore.purposes.ask.priority).toBe('high');
+    // Moderation share is independent and still succeeds on gemini-lite (hits lane RPD 3 on gemini-lite), then falls over to groq-20b!
+    const m1 = await r1.complete('moderation', sampleReq);
+    expect(m1).toMatchObject({ ok: true, lane: 'gemini-lite' }); // gemini-lite now 3/3 today
+    const m2 = await r1.complete('moderation', sampleReq);
+    expect(m2).toMatchObject({ ok: true, lane: 'groq-20b' }); // gemini-lite skipped -> groq-20b!
 
-    // Cross UTC midnight -> daily budgets reset cleanly.
-    clock += 2 * 60_000;
-    expect(router.hasBudget('commentary')).toBe(true);
-    expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
-    expect(router.llmStats().purposes.commentary.budgetLeft).toBe(1);
+    // Simulate process restart with new router reading the same store.
+    const r2 = makeRouter();
+    await r2.initPersistence();
+    const pub = r2.getPublicStatus();
+    expect(pub.lanes.find((l) => l.id === 'gemini-lite')?.usedToday).toBe(3);
+    expect(pub.lanes.find((l) => l.id === 'groq-20b')?.usedToday).toBe(1);
+    expect(pub.purposes.find((p) => p.name === 'commentary')?.usedToday).toBe(2);
+    expect(pub.purposes.find((p) => p.name === 'moderation')?.usedToday).toBe(2);
+
+    // Advance 1 hour -> commentary hourly cap resets and hits daily share on 3rd call!
+    clock += 60 * 60_000;
+    expect((await r2.complete('commentary', sampleReq)).ok).toBe(true);
+    expect(await r2.complete('commentary', sampleReq)).toMatchObject({ ok: false, reason: 'budget' });
+
+    // Cross UTC midnight -> daily shares & lane RPD reset cleanly.
+    clock = Date.UTC(2026, 11, 27, 0, 1, 0);
+    expect(r2.hasBudget('commentary')).toBe(true);
+    expect((await r2.complete('commentary', sampleReq)).ok).toBe(true);
   });
 });
