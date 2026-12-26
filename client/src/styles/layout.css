@@ -473,7 +473,7 @@
 
 @keyframes tickerFade {
   from {
-    opacity: 0.35;
+    opacity: 0.85;
   }
   to {
     opacity: 1;
@@ -762,7 +762,7 @@
 
 @keyframes ballSlideIn {
   from {
-    opacity: 0;
+    opacity: 0.85;
     transform: translateY(-6px);
   }
   to {
