@@ -131,6 +131,9 @@ describe('chat integration', () => {
         .send({ text: 'what the fuck' });
       expect(blocked.status).toBe(422);
       expect(blocked.body.error.code).toBe('MESSAGE_BLOCKED');
+      expect(blocked.headers['server-timing']).toMatch(
+        /validate;dur=[\d.]+.*ratelimit;dur=[\d.]+.*rules;dur=[\d.]+.*llm;desc="[^"]+";dur=[\d.]+.*db;dur=[\d.]+.*total;dur=[\d.]+/
+      );
     }
 
     const logRows = await query<{ layer: string; category: string }>(
@@ -152,6 +155,18 @@ describe('chat integration', () => {
     expect(ok201).toHaveLength(5);
     expect(limited429).toHaveLength(15);
     expect(limited429[0].headers['retry-after']).toBeDefined();
+    expect(ok201[0].headers['server-timing']).toMatch(
+      /validate;dur=[\d.]+.*ratelimit;dur=[\d.]+.*rules;dur=[\d.]+.*llm;desc="(?:gemini|cache)";dur=[\d.]+.*db;dur=[\d.]+.*total;dur=[\d.]+/
+    );
+    expect(limited429[0].headers['server-timing']).toMatch(
+      /validate;dur=[\d.]+.*ratelimit;dur=[\d.]+.*rules;dur=[\d.]+.*llm;desc="none";dur=[\d.]+.*db;dur=[\d.]+.*total;dur=[\d.]+/
+    );
+
+    const statusRes = await request(app).get('/api/status');
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.chat.sendLatency.count).toBeGreaterThanOrEqual(23);
+    expect(typeof statusRes.body.chat.sendLatency.p50Ms).toBe('number');
+    expect(typeof statusRes.body.chat.sendLatency.p95Ms).toBe('number');
 
     // Another user on the same IP is completely unaffected
     const fanBRes = await request(app)

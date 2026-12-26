@@ -11,7 +11,12 @@ import {
   MAX_CHAT_CHARS,
   parseRetryAfterSeconds
 } from '../feed/chatInput';
-import { ChatMessage, chatReducer, initialChatState } from '../feed/chatReducer';
+import {
+  ChatMessage,
+  chatReducer,
+  initialChatState,
+  PendingChatMessage
+} from '../feed/chatReducer';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
 import { Skeleton } from './Skeleton';
@@ -20,7 +25,7 @@ interface ChatTabProps {
   matchId: string;
   incomingChat: ChatMessage | null;
   caughtUpCount: number;
-  onChatAnnouncement?: (text: 'Message sent' | 'Message blocked' | 'Slow down') => void;
+  onChatAnnouncement?: (text: string) => void;
 }
 
 export function ChatTab({
@@ -44,6 +49,7 @@ export function ChatTab({
   const lastIdRef = useRef(0);
   lastIdRef.current = state.lastId;
   const loadedInitialRef = useRef(false);
+  const clientSeqRef = useRef(1);
 
   const loadInitial = useCallback(async () => {
     setLoading(true);
@@ -97,7 +103,7 @@ export function ChatTab({
       logRef.current.scrollTop = logRef.current.scrollHeight;
       setHasUnseenBelow(false);
     }
-  }, [state.messages, autoScroll]);
+  }, [state.messages, state.pending, autoScroll]);
 
   useEffect(() => {
     if (cooldownSec <= 0) return;
@@ -125,32 +131,69 @@ export function ChatTab({
     setHasUnseenBelow(false);
   };
 
-  const submitMessage = async () => {
-    if (!token || !canSendChat(draft, sending, cooldownSec)) return;
-    const textToSend = draft.trim();
+  const sendOptimisticText = async (textToSend: string, clearDraft: boolean): Promise<void> => {
+    if (!token || !user || !canSendChat(textToSend, sending, cooldownSec)) return;
+    const clientId = `pending-${Date.now()}-${clientSeqRef.current++}`;
     setSending(true);
     setSendError(null);
+    if (clearDraft) {
+      setDraft('');
+    }
+    setAutoScroll(true);
+
+    dispatch({
+      type: 'optimistic_add',
+      item: {
+        clientId,
+        matchId,
+        userId: user.id,
+        name: user.name,
+        text: textToSend,
+        createdAt: new Date().toISOString()
+      }
+    });
+    onChatAnnouncement?.('Sending message');
+
     try {
       const res = await sendChatMessage(matchId, token, textToSend);
-      dispatch({ type: 'append', message: res.message });
-      setDraft('');
-      setAutoScroll(true);
+      dispatch({ type: 'optimistic_ack', clientId, message: res.message });
       onChatAnnouncement?.('Message sent');
     } catch (err) {
+      let friendly = 'Could not send message';
       if (err instanceof ApiError && err.status === 429) {
         const secs = parseRetryAfterSeconds(err.retryAfterHeader, err.details?.retryAfterMs);
         setCooldownSec(secs);
-        setSendError(null);
+        friendly = `Slow down: try again in ${secs} s`;
         onChatAnnouncement?.('Slow down');
       } else if (err instanceof ApiError && err.status === 422) {
+        friendly = err.message;
         setSendError(err.message);
         onChatAnnouncement?.('Message blocked');
+      } else if (err instanceof ApiError && err.status === 401) {
+        friendly = 'Session expired. Please log in again.';
+        setSendError(friendly);
+        onChatAnnouncement?.(friendly);
       } else {
-        setSendError(err instanceof ApiError ? err.message : 'Could not send message');
+        friendly = err instanceof ApiError ? err.message : 'Could not send message';
+        setSendError(friendly);
+        onChatAnnouncement?.(friendly);
       }
+
+      dispatch({ type: 'optimistic_fail', clientId, errorMessage: friendly });
+      setDraft((prev) => (prev.trim().length > 0 ? prev : textToSend));
     } finally {
       setSending(false);
     }
+  };
+
+  const submitMessage = async () => {
+    const trimmed = draft.trim();
+    await sendOptimisticText(trimmed, true);
+  };
+
+  const handleRetryFailed = (item: PendingChatMessage) => {
+    dispatch({ type: 'optimistic_remove', clientId: item.clientId });
+    void sendOptimisticText(item.text, false);
   };
 
   const handleFormSubmit = (e: FormEvent) => {
@@ -184,7 +227,7 @@ export function ChatTab({
             aria-label="Chat messages"
             onScroll={handleScroll}
           >
-            {state.messages.length === 0 ? (
+            {state.messages.length === 0 && state.pending.length === 0 ? (
               <EmptyState message="No messages yet: start the conversation." />
             ) : (
               <ul className="chat-list">
@@ -200,6 +243,36 @@ export function ChatTab({
                     </li>
                   );
                 })}
+                {state.pending.map((p) => (
+                  <li
+                    key={p.clientId}
+                    className={`chat-item chat-item-me${p.status === 'failed' ? ' chat-item-failed' : ' chat-item-pending'}`}
+                  >
+                    <div className="chat-meta">
+                      <strong>{p.name}</strong>
+                      <span className="badge badge-accent">You</span>
+                      <span className="muted" style={{ fontSize: '0.8rem' }}>
+                        {p.status === 'sending' ? 'Sending...' : 'Failed'}
+                      </span>
+                    </div>
+                    <p className="chat-text">{p.text}</p>
+                    {p.status === 'failed' ? (
+                      <div className="chat-failed-row">
+                        <span className="form-error" style={{ margin: 0, padding: '0.2rem 0.45rem' }}>
+                          {p.errorMessage ?? 'Could not send message'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={sending || cooldownSec > 0}
+                          onClick={() => handleRetryFailed(p)}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
               </ul>
             )}
           </div>

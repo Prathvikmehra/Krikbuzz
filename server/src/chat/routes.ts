@@ -2,6 +2,7 @@
  * Match chat REST routes: POST /api/matches/:id/chat and GET /api/matches/:id/chat.
  * Enforces per-user sliding-window limits, two-layer moderation, reservation release on block, and room broadcast.
  */
+import { performance } from 'perf_hooks';
 import Redis from 'ioredis';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -16,6 +17,7 @@ import { stripControlAndZeroWidth } from '../moderation/normalize';
 import { ModerationService } from '../moderation/service';
 import { RedisSlidingWindowLimiter } from '../ratelimit/redisLimiter';
 import { InMemorySlidingWindowLimiter, SlidingWindowLimiter } from '../ratelimit/slidingWindow';
+import { ChatLatencyTracker } from './latency';
 import {
   getChatMessagesSince,
   getLatestChatId,
@@ -29,6 +31,7 @@ export interface ChatRouterDeps {
   messageLimiter?: SlidingWindowLimiter;
   cluster?: ClusterFacade;
   redisClient?: Redis;
+  chatLatency?: ChatLatencyTracker;
 }
 
 const rawChatBodySchema = z.object({
@@ -58,7 +61,33 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
       : new InMemorySlidingWindowLimiter(5, 10_000));
 
   router.post('/:id/chat', requireAuth(config.JWT_SECRET), async (req, res, next) => {
+    const totalStart = performance.now();
+    let validateMs = 0;
+    let ratelimitMs = 0;
+    let rulesMs = 0;
+    let llmMs = 0;
+    let llmLane = 'none';
+    let dbMs = 0;
+
+    const applyServerTiming = () => {
+      const totalMs = Math.max(0, performance.now() - totalStart);
+      deps.chatLatency?.record(totalMs);
+      const safeLane = llmLane.replace(/[^a-zA-Z0-9._-]/g, '');
+      res.setHeader(
+        'Server-Timing',
+        [
+          `validate;dur=${validateMs.toFixed(1)}`,
+          `ratelimit;dur=${ratelimitMs.toFixed(1)}`,
+          `rules;dur=${rulesMs.toFixed(1)}`,
+          `llm;desc="${safeLane}";dur=${llmMs.toFixed(1)}`,
+          `db;dur=${dbMs.toFixed(1)}`,
+          `total;dur=${totalMs.toFixed(1)}`
+        ].join(', ')
+      );
+    };
+
     try {
+      const vStart = performance.now();
       const parsed = parseWithSchema(rawChatBodySchema, req.body);
       const cleanText = sanitizeChatText(parsed.text);
       const codePoints = [...cleanText].length;
@@ -70,16 +99,22 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
           'Chat message must be 1 to 280 non-whitespace characters'
         );
       }
+      validateMs = performance.now() - vStart;
 
       const matchId = String(req.params.id);
+      const matchReadStart = performance.now();
       const match = await findMatchById(matchId);
+      dbMs += performance.now() - matchReadStart;
       if (!match) {
         throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${matchId}' not found`);
       }
 
       const userId = req.user!.id;
+      const rlStart = performance.now();
       const attempt = await attemptLimiter.tryReserve(userId);
       if (!attempt.ok) {
+        ratelimitMs = performance.now() - rlStart;
+        applyServerTiming();
         res.setHeader('Retry-After', String(Math.ceil(attempt.retryAfterMs / 1000)));
         res.status(429).json({
           error: {
@@ -92,7 +127,9 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
       }
 
       const msgReserve = await messageLimiter.tryReserve(userId);
+      ratelimitMs = performance.now() - rlStart;
       if (!msgReserve.ok) {
+        applyServerTiming();
         res.setHeader('Retry-After', String(Math.ceil(msgReserve.retryAfterMs / 1000)));
         res.status(429).json({
           error: {
@@ -106,7 +143,12 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
 
       let stored;
       try {
-        const decision = await moderation.moderate(cleanText, { matchId, userId });
+        const trace = await moderation.moderateWithTrace(cleanText, { matchId, userId });
+        rulesMs = trace.rulesMs ?? 0;
+        llmMs = trace.llmMs ?? 0;
+        llmLane = trace.lane ?? trace.provider ?? 'none';
+        const decision = trace.decision;
+
         if (!decision.allowed) {
           // Rejected or held messages must not consume the user's 5-message acceptance budget.
           await msgReserve.release();
@@ -119,6 +161,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
             });
             return;
           }
+          applyServerTiming();
           res.status(422).json({
             error: {
               code: 'MESSAGE_BLOCKED',
@@ -129,6 +172,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
           return;
         }
 
+        const insertStart = performance.now();
         stored = await insertChatMessage({
           matchId,
           userId,
@@ -136,6 +180,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
           text: cleanText,
           moderation: decision.mode
         });
+        dbMs += performance.now() - insertStart;
       } catch (err) {
         await msgReserve.release();
         throw err;
@@ -146,6 +191,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
         ...stored
       });
 
+      applyServerTiming();
       res.status(201).json({ message: stored });
     } catch (err) {
       next(err);

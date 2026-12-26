@@ -970,3 +970,19 @@ td.num {
     animation: none !important;
   }
 }
+
+.chat-item-pending {
+  opacity: 0.78;
+}
+
+.chat-item-failed {
+  border-color: var(--live-bg);
+}
+
+.chat-failed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}

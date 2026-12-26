@@ -10,6 +10,7 @@ import helmet from 'helmet';
 import { AskRouterDeps, createAskRouter } from './ask/routes';
 import { AskService } from './ask/service';
 import { createAuthRouter } from './auth/routes';
+import { ChatLatencyTracker } from './chat/latency';
 import { ChatRouterDeps, createChatRouter } from './chat/routes';
 import { ClusterFacade, getCluster } from './cluster/cluster';
 import { BoostStore, PgBoostStore } from './commentary/boostRepo';
@@ -37,12 +38,15 @@ export interface AppDeps extends ChatRouterDeps {
   push?: PushRouterDeps;
 }
 
+const SERVER_STARTED_AT = new Date().toISOString();
+
 export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
   const app = express();
   const llmRouter = deps.llmRouter ?? createLlmRouterFromConfig(config);
   const warmTracker = deps.warmTracker ?? new WarmMatchTracker(config.COMMENTARY_WARM_SECONDS);
   const boostStore = deps.boostStore ?? new PgBoostStore();
   const cluster = deps.cluster ?? getCluster();
+  const chatLatency = deps.chatLatency ?? new ChatLatencyTracker();
   const instanceId = deps.cluster?.instanceId ?? config.INSTANCE_ID;
 
   // Render and reverse proxies set X-Forwarded-For; trust the first hop for accurate req.ip.
@@ -97,6 +101,10 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
 
     res.json({
       status: 'ok',
+      build: {
+        commit: config.RENDER_GIT_COMMIT ?? 'dev',
+        startedAt: SERVER_STARTED_AT
+      },
       instanceId,
       instanceCount: config.INSTANCE_COUNT,
       uptimeSeconds: Math.floor(process.uptime()),
@@ -105,6 +113,9 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
       wsConnections: hubStats.wsConnections,
       rooms: hubStats.rooms,
       llm: llmRouter.getPublicStatus(),
+      chat: {
+        sendLatency: chatLatency.summary()
+      },
       boost
     });
   });
@@ -125,6 +136,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
     createChatRouter(config, {
       ...deps,
       cluster,
+      chatLatency,
       moderation: deps.moderation ?? new ModerationService(llmRouter)
     })
   );

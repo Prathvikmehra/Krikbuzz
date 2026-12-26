@@ -2,6 +2,7 @@
  * Two-layer chat moderation service: fast multilingual rules first, LLM safety net second.
  * Fails open ('rules_only') for pure Latin/ASCII during LLM outages, and holds non-Latin scripts with 503.
  */
+import { performance } from 'perf_hooks';
 import { z } from 'zod';
 import { query } from '../db';
 import { LlmRouter } from '../llm/router';
@@ -20,6 +21,8 @@ export interface ModerationTrace {
   provider?: string;
   lane?: string;
   latencyMs: number;
+  rulesMs?: number;
+  llmMs?: number;
   providerErrors: string[];
 }
 
@@ -146,15 +149,19 @@ export class ModerationService {
 
   async moderateWithTrace(text: string, ctx: ModerationContext = {}): Promise<ModerationTrace> {
     const started = this.now();
+    const rulesStart = performance.now();
 
     // Layer 1: deterministic rules run first; blocks never consume LLM quota.
     const ruleRes = checkModerationRules(text);
+    const rulesMs = Math.max(0, performance.now() - rulesStart);
     if (!ruleRes.allowed) {
       await this.recordBlock(ctx, 'rules', ruleRes.category, text);
       return {
         decision: { allowed: false, layer: 'rules', category: ruleRes.category },
         layer: 'rules',
         latencyMs: this.now() - started,
+        rulesMs,
+        llmMs: 0,
         providerErrors: []
       };
     }
@@ -166,12 +173,19 @@ export class ModerationService {
         decision: { allowed: true, mode: 'passed' },
         layer: 'rules',
         latencyMs: this.now() - started,
+        rulesMs,
+        llmMs: 0,
         providerErrors: []
       };
     }
 
     if (!this.llm.isEnabled()) {
-      return this.handleOutage(text, 'disabled', ['llm_disabled'], started);
+      return {
+        ...this.handleOutage(text, 'disabled', ['llm_disabled'], started),
+        lane: 'disabled',
+        rulesMs,
+        llmMs: 0
+      };
     }
 
     if (!this.llm.hasAvailableProvider('moderation')) {
@@ -180,7 +194,10 @@ export class ModerationService {
         return {
           decision: { allowed: false, layer: 'unavailable', category: 'moderation_unavailable' },
           layer: 'unavailable',
+          lane: 'none',
           latencyMs: this.now() - started,
+          rulesMs,
+          llmMs: 0,
           providerErrors: ['no_key']
         };
       }
@@ -188,7 +205,10 @@ export class ModerationService {
       return {
         decision: { allowed: true, mode: 'passed' },
         layer: 'rules',
+        lane: 'none',
         latencyMs: this.now() - started,
+        rulesMs,
+        llmMs: 0,
         providerErrors: ['no_key']
       };
     }
@@ -206,7 +226,10 @@ export class ModerationService {
         decision: cached.decision,
         layer: 'llm',
         provider: 'cache',
+        lane: 'cache',
         latencyMs: this.now() - started,
+        rulesMs,
+        llmMs: 0,
         providerErrors: []
       };
     }
@@ -216,6 +239,7 @@ export class ModerationService {
 
     // Neutralize any embedded delimiter before wrapping untrusted user text.
     const safeBody = text.replace(/MESSAGE>>>/g, 'MESSAGE_END');
+    const llmStart = performance.now();
     const llmRes = await this.llm.complete('moderation', {
       system: MODERATION_SYSTEM_PROMPT,
       user: `<<<MESSAGE\n${safeBody}\nMESSAGE>>>`,
@@ -223,6 +247,7 @@ export class ModerationService {
       maxTokens: 60,
       timeoutMs: LLM_MODERATION_TIMEOUT_MS
     });
+    const llmMs = Math.max(0, performance.now() - llmStart);
 
     if (!llmRes.ok) {
       if (llmRes.reason === 'budget' && currentTime - this.lastExhaustedLogAt >= EXHAUSTED_LOG_THROTTLE_MS) {
@@ -233,7 +258,13 @@ export class ModerationService {
         );
       }
       const reasonKey = llmRes.reason.split(':')[0] || 'llm_error';
-      return this.handleOutage(text, reasonKey, llmRes.errors, started);
+      const failedLane = llmRes.laneOutcomes[0]?.lane ?? 'none';
+      return {
+        ...this.handleOutage(text, reasonKey, llmRes.errors, started),
+        lane: failedLane,
+        rulesMs,
+        llmMs
+      };
     }
 
     let parsedJson: unknown;
@@ -241,13 +272,23 @@ export class ModerationService {
       parsedJson = JSON.parse(llmRes.text);
     } catch {
       this.llm.recordParseFailure('moderation');
-      return this.handleOutage(text, 'malformed_json', [...llmRes.errors, 'malformed_json'], started);
+      return {
+        ...this.handleOutage(text, 'malformed_json', [...llmRes.errors, 'malformed_json'], started),
+        lane: llmRes.lane,
+        rulesMs,
+        llmMs
+      };
     }
 
     const validated = llmVerdictSchema.safeParse(parsedJson);
     if (!validated.success) {
       this.llm.recordParseFailure('moderation');
-      return this.handleOutage(text, 'invalid_schema', [...llmRes.errors, 'invalid_schema'], started);
+      return {
+        ...this.handleOutage(text, 'invalid_schema', [...llmRes.errors, 'invalid_schema'], started),
+        lane: llmRes.lane,
+        rulesMs,
+        llmMs
+      };
     }
 
     const decision: ModerationDecision =
@@ -276,6 +317,8 @@ export class ModerationService {
       provider: llmRes.provider,
       lane: llmRes.lane,
       latencyMs: this.now() - started,
+      rulesMs,
+      llmMs,
       providerErrors: llmRes.errors
     };
   }

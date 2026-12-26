@@ -58,12 +58,9 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
     setScoredPrediction(pred);
   }, []);
 
-  const handleChatAnnouncement = useCallback(
-    (text: 'Message sent' | 'Message blocked' | 'Slow down') => {
-      setChatAnnouncement((prev) => ({ text, key: (prev?.key ?? 0) + 1 }));
-    },
-    []
-  );
+  const handleChatAnnouncement = useCallback((text: string) => {
+    setChatAnnouncement((prev) => ({ text, key: (prev?.key ?? 0) + 1 }));
+  }, []);
 
   // Refresh user predictions on over_scored even when viewing another tab so LiveAnnouncer stays accurate.
   useEffect(() => {

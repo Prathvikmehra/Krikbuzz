@@ -190,14 +190,17 @@ describe('cluster/config & app observability', () => {
     expect(status.headers['x-instance-id']).toBe('node-alpha');
     expect(status.body).toMatchObject({
       status: 'ok',
+      build: { commit: 'dev' },
       instanceId: 'node-alpha',
       instanceCount: 2,
       redis: 'disabled',
       leader: true,
       wsConnections: 3,
       rooms: { demo: { clients: 3, ringLastSeq: 19 } },
-      llm: { enabled: true }
+      llm: { enabled: true },
+      chat: { sendLatency: { count: 0, p50Ms: 0, p95Ms: 0 } }
     });
+    expect(typeof status.body.build.startedAt).toBe('string');
     expect(typeof status.body.uptimeSeconds).toBe('number');
     expect(status.body.llm.providersEnabledPerPurpose).toBeDefined();
     expect(status.body.llm.latency).toEqual({
