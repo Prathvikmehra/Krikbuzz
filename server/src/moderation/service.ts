@@ -169,6 +169,10 @@ export class ModerationService {
       };
     }
 
+    if (!this.llm.isEnabled()) {
+      return this.handleOutage(text, 'disabled', ['llm_disabled'], started);
+    }
+
     if (!this.llm.hasAvailableProvider('moderation')) {
       if (nonLatin) {
         this.warnThrottled('no_key', { nonLatinHeld: true }, 'No LLM moderation provider configured; holding non-Latin message');

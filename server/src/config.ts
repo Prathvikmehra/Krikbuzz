@@ -42,6 +42,8 @@ const envSchema = z
     RETAIN_GAMES: z.coerce.number().int().min(1).default(5),
     WS_MAX_CONNECTIONS: z.coerce.number().int().min(1).default(5000),
     WS_RING_SIZE: z.coerce.number().int().min(1).default(500),
+    INSTANCE_COUNT: z.coerce.number().int().min(1).default(1),
+    LLM_ENABLED: boolString.default(true),
     GROQ_API_KEY: z
       .string()
       .trim()
@@ -64,7 +66,6 @@ const envSchema = z
     GROQ_120B_RPD: z.coerce.number().int().min(0).default(85),
     GEMINI_RPM: z.coerce.number().int().min(1).default(12),
     GEMINI_RPD: z.coerce.number().int().min(0).default(440),
-    INSTANCE_COUNT: z.coerce.number().int().min(1).default(1),
     LLM_ORDER_MODERATION: z.string().trim().default('gemini-lite,groq-120b,groq-20b'),
     LLM_ORDER_COMMENTARY: z.string().trim().default('gemini-lite,groq-20b'),
     LLM_ORDER_ASK: z.string().trim().default('groq-120b,gemini-lite,groq-20b'),

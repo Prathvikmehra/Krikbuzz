@@ -9,9 +9,27 @@ import { GroqProvider } from './groq';
 import { LlmCallError, LlmPriority, LlmProvider, LlmPurpose, LlmRequest } from './types';
 import { PgUsageStore, UsageStore } from './usageRepo';
 
+export interface LaneOutcome {
+  lane: string;
+  outcome: string;
+}
+
 export type RouterLlmResult =
-  | { ok: true; text: string; provider: string; lane: string; tokens: number; errors: string[] }
-  | { ok: false; reason: 'budget' | 'capacity' | string; errors: string[] };
+  | {
+      ok: true;
+      text: string;
+      provider: string;
+      lane: string;
+      tokens: number;
+      errors: string[];
+      laneOutcomes: LaneOutcome[];
+    }
+  | {
+      ok: false;
+      reason: 'budget' | 'capacity' | 'disabled' | 'timeout' | 'provider_error' | string;
+      errors: string[];
+      laneOutcomes: LaneOutcome[];
+    };
 
 export interface LaneConfig {
   id: string;
@@ -68,6 +86,7 @@ export interface LlmStatsSnapshot {
 }
 
 export interface PublicLlmStatus {
+  enabled: boolean;
   lanes: Array<{
     id: string;
     usedToday: number;
@@ -82,6 +101,7 @@ export interface PublicLlmStatus {
 }
 
 export interface LlmRouterOptions {
+  enabled?: boolean;
   // Either pass explicit lanes OR legacy { providers, rpm } for unit-test convenience.
   lanes?: LaneConfig[];
   providers?: Partial<Record<string, LlmProvider>>;
@@ -207,8 +227,10 @@ export class LlmRouter {
   private readonly dailyMax: Record<LlmPurpose, number | null>;
   private readonly hourlyMax: Record<LlmPurpose, number | null>;
   private readonly usageStore?: UsageStore;
+  private readonly enabled: boolean;
 
   constructor(private readonly opts: LlmRouterOptions) {
+    this.enabled = opts.enabled ?? true;
     this.now = opts.now ?? Date.now;
     this.breakerCooldownMs = opts.breakerCooldownMs ?? DEFAULT_BREAKER_MS;
     this.concurrencyCaps = { ...DEFAULT_CONCURRENCY, ...(opts.concurrencyCaps ?? {}) };
@@ -301,8 +323,12 @@ export class LlmRouter {
       .filter((name) => this.laneConfigs.has(name));
   }
 
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
   hasAvailableProvider(purpose: LlmPurpose): boolean {
-    return this.getConfiguredOrder(purpose).length > 0;
+    return this.enabled && this.getConfiguredOrder(purpose).length > 0;
   }
 
   private getLaneUsedToday(laneId: string): number {
@@ -323,15 +349,18 @@ export class LlmRouter {
     return sum;
   }
 
-  hasBudget(purpose: LlmPurpose): boolean {
+  hasBudget(purpose: LlmPurpose, bypassHourlyCap = false): boolean {
+    if (!this.enabled) return false;
     this.syncClock();
     const dMax = this.dailyMax[purpose];
     if (dMax !== null && this.getPurposeUsedToday(purpose) >= dMax) {
       return false;
     }
-    const hMax = this.hourlyMax[purpose];
-    if (hMax !== null && this.hourlyUsed[purpose] >= hMax) {
-      return false;
+    if (!bypassHourlyCap) {
+      const hMax = this.hourlyMax[purpose];
+      if (hMax !== null && this.hourlyUsed[purpose] >= hMax) {
+        return false;
+      }
     }
     return true;
   }
@@ -432,6 +461,7 @@ export class LlmRouter {
   getPublicStatus(): PublicLlmStatus {
     const snap = this.llmStats();
     return {
+      enabled: this.enabled,
       lanes: this.laneOrderList.map((id) => ({
         id,
         usedToday: snap.lanes[id].usedToday,
@@ -446,22 +476,51 @@ export class LlmRouter {
     };
   }
 
-  private tryConsumeToken(laneId: string, priority: LlmPriority): boolean {
-    const bucket = this.buckets.get(laneId);
-    if (!bucket) return false;
+  private refillBucket(bucket: TokenBucket): void {
     const t = this.now();
     const elapsed = Math.max(0, t - bucket.lastRefillMs);
     bucket.tokens = Math.min(bucket.rpm, bucket.tokens + (elapsed * bucket.rpm) / 60_000);
     bucket.lastRefillMs = t;
+  }
+
+  private canUseTokenNow(laneId: string, priority: LlmPriority): boolean {
+    const bucket = this.buckets.get(laneId);
+    if (!bucket) return false;
+    this.refillBucket(bucket);
+    if (bucket.tokens < 1) return false;
+    const reserve = bucket.rpm <= 1 ? 0 : bucket.rpm * RESERVE_RATIO_FOR_HIGH;
+    if (priority === 'low' && bucket.tokens - 1 < reserve - 1e-9) {
+      return false;
+    }
+    return true;
+  }
+
+  private isLaneLikelyAvailable(laneId: string, priority: LlmPriority): boolean {
+    const lane = this.laneConfigs.get(laneId);
+    if (!lane) return false;
+    if (Number.isFinite(lane.rpd) && this.getLaneUsedToday(laneId) >= lane.rpd) return false;
+    if (this.getLaneCircuitState(laneId) !== 'closed') return false;
+    return this.canUseTokenNow(laneId, priority);
+  }
+
+  private tryConsumeToken(
+    laneId: string,
+    priority: LlmPriority
+  ): 'ok' | 'rpm_reserve' | 'rpm_limit' {
+    const bucket = this.buckets.get(laneId);
+    if (!bucket) return 'rpm_limit';
+    this.refillBucket(bucket);
 
     if (bucket.tokens < 1) {
-      return false;
+      return 'rpm_limit';
     }
-    if (priority === 'low' && bucket.tokens - 1 < bucket.rpm * RESERVE_RATIO_FOR_HIGH - 1e-9) {
-      return false;
+    // Keep at least 30% of the bucket reserved for high-priority moderation/ask when rpm > 1.
+    const reserve = bucket.rpm <= 1 ? 0 : bucket.rpm * RESERVE_RATIO_FOR_HIGH;
+    if (priority === 'low' && bucket.tokens - 1 < reserve - 1e-9) {
+      return 'rpm_reserve';
     }
     bucket.tokens -= 1;
-    return true;
+    return 'ok';
   }
 
   private recordSuccess(laneId: string): void {
@@ -551,8 +610,22 @@ export class LlmRouter {
     }
   }
 
-  async complete(purpose: LlmPurpose, req: LlmRequest): Promise<RouterLlmResult> {
+  async complete(
+    purpose: LlmPurpose,
+    req: LlmRequest,
+    completeOpts?: { bypassHourlyCap?: boolean }
+  ): Promise<RouterLlmResult> {
+    const configuredOrder = this.getConfiguredOrder(purpose);
     try {
+      if (!this.enabled) {
+        return {
+          ok: false,
+          reason: 'disabled',
+          errors: ['llm_disabled'],
+          laneOutcomes: configuredOrder.map((lane) => ({ lane, outcome: 'skipped:disabled' }))
+        };
+      }
+
       this.syncClock();
 
       const dMax = this.dailyMax[purpose];
@@ -562,44 +635,61 @@ export class LlmRouter {
           logger.warn({ purpose, dateUtc: this.currentDateUtc, dailyMax: dMax }, 'Daily LLM share exhausted');
         }
         this.bumpReason(purpose, 'budget');
-        return { ok: false, reason: 'budget', errors: [`${purpose}:daily_share_exhausted`] };
+        return {
+          ok: false,
+          reason: 'budget',
+          errors: [`${purpose}:daily_share_exhausted`],
+          laneOutcomes: configuredOrder.map((lane) => ({ lane, outcome: 'skipped:share' }))
+        };
       }
 
       const hMax = this.hourlyMax[purpose];
-      if (hMax !== null && this.hourlyUsed[purpose] >= hMax) {
+      if (!completeOpts?.bypassHourlyCap && hMax !== null && this.hourlyUsed[purpose] >= hMax) {
         this.bumpReason(purpose, 'budget');
-        return { ok: false, reason: 'budget', errors: [`${purpose}:hourly_cap_exhausted`] };
+        return {
+          ok: false,
+          reason: 'budget',
+          errors: [`${purpose}:hourly_cap_exhausted`],
+          laneOutcomes: configuredOrder.map((lane) => ({ lane, outcome: 'skipped:share' }))
+        };
       }
 
       const cap = this.concurrencyCaps[purpose];
       if (this.inFlight[purpose] >= cap) {
         this.bumpReason(purpose, 'capacity');
-        return { ok: false, reason: 'capacity', errors: ['concurrency_cap'] };
+        return {
+          ok: false,
+          reason: 'capacity',
+          errors: ['concurrency_cap'],
+          laneOutcomes: configuredOrder.map((lane) => ({ lane, outcome: 'skipped:budget' }))
+        };
       }
 
-      const order = this.getConfiguredOrder(purpose);
-      if (order.length === 0) {
+      if (configuredOrder.length === 0) {
         this.bumpReason(purpose, 'capacity');
-        return { ok: false, reason: 'capacity', errors: ['no_lane'] };
+        return { ok: false, reason: 'capacity', errors: ['no_lane'], laneOutcomes: [] };
       }
 
       this.inFlight[purpose] += 1;
       try {
         const deadline = this.now() + req.timeoutMs;
         const errors: string[] = [];
+        const laneOutcomes: LaneOutcome[] = [];
         let sawRpdExhausted = false;
         let sawOtherUnavailable = false;
         let attemptedProvider = false;
+        let sawTimeout = false;
         const priority = PURPOSE_PRIORITY[purpose];
 
-        for (let idx = 0; idx < order.length; idx++) {
-          const laneId = order[idx];
+        for (let idx = 0; idx < configuredOrder.length; idx++) {
+          const laneId = configuredOrder[idx];
           const lane = this.laneConfigs.get(laneId);
           if (!lane) continue;
 
           if (Number.isFinite(lane.rpd) && this.getLaneUsedToday(laneId) >= lane.rpd) {
             sawRpdExhausted = true;
             errors.push(`${laneId}:rpd_exhausted`);
+            laneOutcomes.push({ lane: laneId, outcome: 'skipped:budget' });
             continue;
           }
 
@@ -607,32 +697,44 @@ export class LlmRouter {
           if (circuit === 'exhausted') {
             sawRpdExhausted = true;
             errors.push(`${laneId}:exhausted`);
+            laneOutcomes.push({ lane: laneId, outcome: 'skipped:exhausted' });
             continue;
           }
           if (circuit === 'open') {
             sawOtherUnavailable = true;
             this.bumpReason(purpose, 'circuit_open');
             errors.push(`${laneId}:circuit_open`);
+            laneOutcomes.push({ lane: laneId, outcome: 'skipped:circuit' });
             continue;
           }
 
-          if (!this.tryConsumeToken(laneId, priority)) {
+          const tokenCheck = this.tryConsumeToken(laneId, priority);
+          if (tokenCheck !== 'ok') {
             sawOtherUnavailable = true;
             errors.push(`${laneId}:rate_limited`);
+            laneOutcomes.push({
+              lane: laneId,
+              outcome: tokenCheck === 'rpm_reserve' ? 'skipped:rpm_reserve' : 'skipped:budget'
+            });
             continue;
           }
 
           const remainingBudget = Math.max(0, deadline - this.now());
           if (remainingBudget < 50) {
             sawOtherUnavailable = true;
+            sawTimeout = true;
             this.bumpReason(purpose, 'timeout');
             errors.push(`${laneId}:budget_exhausted`);
+            laneOutcomes.push({ lane: laneId, outcome: 'attempted:timeout' });
             break;
           }
 
-          const hasMore = idx < order.length - 1;
-          const perLaneTimeoutMs = hasMore
-            ? Math.max(1, Math.min(Math.floor(req.timeoutMs * 0.6), remainingBudget))
+          // Only reserve part of the timeout if a downstream lane is actually usable right now.
+          const hasUsableFallback = configuredOrder
+            .slice(idx + 1)
+            .some((nextId) => this.isLaneLikelyAvailable(nextId, priority));
+          const perLaneTimeoutMs = hasUsableFallback
+            ? Math.max(1, Math.min(Math.floor(req.timeoutMs * 0.65), remainingBudget))
             : remainingBudget;
 
           attemptedProvider = true;
@@ -643,41 +745,63 @@ export class LlmRouter {
             const tokens = completion.tokens ?? 0;
             this.recordSuccess(laneId);
             await this.persistAttempt(laneId, purpose, tokens);
+            laneOutcomes.push({ lane: laneId, outcome: 'ok' });
             return {
               ok: true,
               text: completion.text,
               provider: lane.provider.name,
               lane: laneId,
               tokens,
-              errors
+              errors,
+              laneOutcomes
             };
           } catch (err) {
             this.recordFailure(laneId, purpose, err);
             await this.persistAttempt(laneId, purpose, 0);
+            const isCallErr = err instanceof LlmCallError;
+            const errMsg = err instanceof Error ? err.message : 'failed';
+            let outcome = 'attempted:parse';
+            if (isCallErr && err.status !== undefined) {
+              outcome = `attempted:http_${err.status}`;
+            } else if (/timed out/i.test(errMsg)) {
+              outcome = 'attempted:timeout';
+              sawTimeout = true;
+            }
+            laneOutcomes.push({ lane: laneId, outcome });
             const bodySnippet =
-              err instanceof LlmCallError && err.responseBody ? ` ${err.responseBody}` : '';
-            const msg =
-              err instanceof Error ? `${laneId}:${err.message}${bodySnippet}` : `${laneId}:failed`;
-            errors.push(msg);
+              isCallErr && err.responseBody ? ` ${err.responseBody}` : '';
+            errors.push(`${laneId}:${errMsg}${bodySnippet}`);
           }
         }
 
         if (attemptedProvider) {
           this.totalFailures[purpose] += 1;
-          return { ok: false, reason: 'capacity', errors };
+          return {
+            ok: false,
+            reason: sawTimeout && laneOutcomes.some((o) => o.outcome === 'attempted:timeout')
+              ? 'timeout'
+              : 'provider_error',
+            errors,
+            laneOutcomes
+          };
         }
         if (sawRpdExhausted && !sawOtherUnavailable) {
           this.bumpReason(purpose, 'budget');
-          return { ok: false, reason: 'budget', errors };
+          return { ok: false, reason: 'budget', errors, laneOutcomes };
         }
         this.bumpReason(purpose, 'capacity');
-        return { ok: false, reason: 'capacity', errors };
+        return { ok: false, reason: 'capacity', errors, laneOutcomes };
       } finally {
         this.inFlight[purpose] -= 1;
       }
     } catch (err) {
       logger.warn({ err, purpose }, 'Unexpected LLM router error');
-      return { ok: false, reason: 'capacity', errors: ['unexpected_error'] };
+      return {
+        ok: false,
+        reason: 'capacity',
+        errors: ['unexpected_error'],
+        laneOutcomes: configuredOrder.map((lane) => ({ lane, outcome: 'attempted:parse' }))
+      };
     }
   }
 }
@@ -729,6 +853,7 @@ export function describeLlmConfig(config: AppConfig): Record<string, unknown> {
       .filter((id) => enabledLanes.has(id));
 
   return {
+    enabled: config.LLM_ENABLED,
     instanceCount: config.INSTANCE_COUNT,
     lanes: {
       'gemini-lite': {
@@ -782,6 +907,7 @@ export function createLlmRouterFromConfig(
   usageStore: UsageStore = new PgUsageStore()
 ): LlmRouter {
   return new LlmRouter({
+    enabled: config.LLM_ENABLED,
     lanes: buildLanesFromConfig(config),
     orders: {
       moderation: parseOrder(config.LLM_ORDER_MODERATION),
