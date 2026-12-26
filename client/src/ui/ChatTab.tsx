@@ -225,6 +225,7 @@ export function ChatTab({
             role="log"
             aria-live="off"
             aria-label="Chat messages"
+            tabIndex={0}
             onScroll={handleScroll}
           >
             {state.messages.length === 0 && state.pending.length === 0 ? (

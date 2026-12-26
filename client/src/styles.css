@@ -609,6 +609,11 @@ td.num {
   background: var(--surface-alt);
 }
 
+.chat-log:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .chat-list {
   list-style: none;
   margin: 0;
