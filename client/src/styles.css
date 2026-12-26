@@ -771,3 +771,32 @@ td.num {
   gap: 0.5rem;
   font-size: 0.85rem;
 }
+
+.offline-banner,
+.update-banner,
+.ios-install-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.offline-banner {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  margin-bottom: 0.75rem;
+}
+
+.update-banner,
+.ios-install-note {
+  max-width: 880px;
+  margin: 0 auto 0.5rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}

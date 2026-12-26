@@ -14,6 +14,7 @@ import { ErrorState } from './ErrorState';
 import { Feed } from './Feed';
 import { LeaderboardTab } from './LeaderboardTab';
 import { LiveAnnouncer } from './LiveAnnouncer';
+import { OfflineBanner } from './OfflineBanner';
 import { OverStrip } from './OverStrip';
 import { PredictTab } from './PredictTab';
 import { Scoreboard } from './Scoreboard';
@@ -41,6 +42,8 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
     liveLeaderboard,
     incomingChat,
     caughtUpCount,
+    staleMeta,
+    status,
     retry
   } = feed;
   const { token } = useAuth();
@@ -126,6 +129,10 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
         </section>
       ) : (
         <>
+          {staleMeta.stale || status === 'offline' ? (
+            <OfflineBanner savedAt={staleMeta.savedAt} />
+          ) : null}
+
           <Scoreboard
             title={match.title}
             oversLimit={match.oversLimit}

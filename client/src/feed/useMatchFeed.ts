@@ -5,7 +5,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { computeMatchState } from '@domain/score';
 import { BallDto, MatchState } from '@domain/types';
-import { ApiError, fetchMatchState, fetchMatchSummaries, InningsSummaryItem, MatchDetail } from '../api';
+import {
+  ApiError,
+  fetchMatchStateWithMeta,
+  fetchMatchSummaries,
+  InningsSummaryItem,
+  MatchDetail,
+  SwCacheMeta
+} from '../api';
 import { dtoToBallInput } from '../format';
 import {
   ConnectionStatus,
@@ -32,6 +39,7 @@ export interface UseMatchFeedResult {
   liveLeaderboard: LeaderboardMessage | null;
   incomingChat: ChatMessage | null;
   caughtUpCount: number;
+  staleMeta: SwCacheMeta;
   retry: () => void;
 }
 
@@ -53,6 +61,9 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
   const [incomingChat, setIncomingChat] = useState<ChatMessage | null>(null);
   const [summaries, setSummaries] = useState<InningsSummaryItem[]>([]);
   const [caughtUpCount, setCaughtUpCount] = useState(0);
+  const [staleMeta, setStaleMeta] = useState<SwCacheMeta>({ stale: false });
+  const lastFetchedAtRef = useRef<string | undefined>(undefined);
+  const needsFreshReloadRef = useRef(false);
   const overEventCounterRef = useRef(0);
 
   const lastSeqRef = useRef(0);
@@ -63,12 +74,21 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     setLoading((prev) => (match ? prev : true));
     setError(null);
     try {
-      const snap = await fetchMatchState(matchId);
+      const { data: snap, cacheMeta } = await fetchMatchStateWithMeta(matchId);
       setMatch(snap.match);
       setTeams({
         battingFirst: snap.battingFirst,
         battingSecond: snap.battingSecond
       });
+      if (cacheMeta.stale) {
+        setStaleMeta(cacheMeta);
+        needsFreshReloadRef.current = true;
+      } else {
+        const nowIso = new Date().toISOString();
+        lastFetchedAtRef.current = nowIso;
+        setStaleMeta({ stale: false, savedAt: nowIso });
+        needsFreshReloadRef.current = false;
+      }
       dispatch({
         type: 'init',
         gameNo: snap.gameNo,
@@ -178,6 +198,34 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     };
   }, [matchId, resyncNonce, loadSnapshot]);
 
+  // Clear stale cached state as soon as network/socket recovers.
+  useEffect(() => {
+    if (status === 'offline') {
+      needsFreshReloadRef.current = true;
+      setStaleMeta((prev) => ({
+        stale: true,
+        savedAt: prev.savedAt ?? lastFetchedAtRef.current
+      }));
+      return;
+    }
+    if (status === 'live' && needsFreshReloadRef.current) {
+      needsFreshReloadRef.current = false;
+      void loadSnapshot();
+    }
+  }, [status, loadSnapshot]);
+
+  useEffect(() => {
+    const onOnline = (): void => {
+      if (needsFreshReloadRef.current) {
+        void loadSnapshot().then((ok) => {
+          if (ok) socketRef.current?.reconnectNow();
+        });
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [loadSnapshot]);
+
   // If the reducer flagged a sequence gap on a live message, refetch /state and reconnect cleanly.
   useEffect(() => {
     if (!feed.needsResync) return;
@@ -263,6 +311,7 @@ export function useMatchFeed(matchId: string): UseMatchFeedResult {
     liveLeaderboard,
     incomingChat,
     caughtUpCount,
+    staleMeta,
     retry
   };
 }

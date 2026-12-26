@@ -5,6 +5,9 @@
 import { Bucket, PredictionStatus } from '@domain/predictions';
 import { BallDto, MatchState, MatchStatus, UserPublic } from '@domain/types';
 import { ChatMessage } from './feed/chatReducer';
+import { parseSwCacheHeaders, SwCacheMeta } from './pwa/state';
+
+export type { SwCacheMeta };
 
 export interface MatchSummary {
   id: string;
@@ -131,7 +134,7 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
   unauthorizedHandler = fn;
 }
 
-async function fetchJson<T>(
+async function fetchJsonWithMeta<T>(
   url: string,
   options: {
     method?: string;
@@ -139,7 +142,7 @@ async function fetchJson<T>(
     token?: string | null;
     timeoutMs?: number;
   } = {}
-): Promise<T> {
+): Promise<{ data: T; cacheMeta: SwCacheMeta }> {
   const { method = 'GET', body, token, timeoutMs = 8000 } = options;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -194,7 +197,10 @@ async function fetchJson<T>(
       );
     }
 
-    return parsed as T;
+    return {
+      data: parsed as T,
+      cacheMeta: parseSwCacheHeaders(res.headers)
+    };
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -206,13 +212,44 @@ async function fetchJson<T>(
   }
 }
 
+async function fetchJson<T>(
+  url: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    token?: string | null;
+    timeoutMs?: number;
+  } = {}
+): Promise<T> {
+  const { data } = await fetchJsonWithMeta<T>(url, options);
+  return data;
+}
+
+export async function fetchMatchesWithMeta(): Promise<{
+  matches: MatchSummary[];
+  cacheMeta: SwCacheMeta;
+}> {
+  const { data, cacheMeta } = await fetchJsonWithMeta<{ matches: MatchSummary[] }>('/api/matches');
+  return { matches: data.matches, cacheMeta };
+}
+
 export async function fetchMatches(): Promise<MatchSummary[]> {
-  const data = await fetchJson<{ matches: MatchSummary[] }>('/api/matches');
-  return data.matches;
+  const { matches } = await fetchMatchesWithMeta();
+  return matches;
+}
+
+export async function fetchMatchStateWithMeta(matchId: string): Promise<{
+  data: MatchStateResponse;
+  cacheMeta: SwCacheMeta;
+}> {
+  return fetchJsonWithMeta<MatchStateResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/state`
+  );
 }
 
 export async function fetchMatchState(matchId: string): Promise<MatchStateResponse> {
-  return fetchJson<MatchStateResponse>(`/api/matches/${encodeURIComponent(matchId)}/state`);
+  const { data } = await fetchMatchStateWithMeta(matchId);
+  return data;
 }
 
 export async function signupApi(
