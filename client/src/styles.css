@@ -800,3 +800,45 @@ td.num {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+
+.voice-btn {
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.voice-btn-active {
+  background: var(--live-bg);
+  color: var(--live-text);
+  border-color: var(--live-bg);
+}
+
+.voice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.55rem;
+  font-size: 0.9rem;
+}
+
+.voice-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 36px;
+}
+
+.voice-select {
+  min-height: 36px;
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.voice-privacy-note {
+  margin: 0.35rem 0 0;
+  font-size: 0.82rem;
+}
