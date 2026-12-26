@@ -2,6 +2,7 @@
  * Server entry point: loads config, connects Postgres/Redis cleanly, starts HTTP, WS hub, and simulator.
  * Boots safely even if Redis is unreachable and closes WS sockets before Redis and DB on SIGTERM.
  */
+import http from 'http';
 import Redis from 'ioredis';
 import { createApp } from './app';
 import { ClusterFacade, setCluster } from './cluster/cluster';
@@ -105,14 +106,18 @@ async function main(): Promise<void> {
     'Krikbuzz instance configuration'
   );
 
-  const server = app.listen(config.PORT, () => {
-    logger.info(
-      { port: config.PORT, env: config.NODE_ENV, instanceId: config.INSTANCE_ID },
-      'Krikbuzz server listening'
-    );
-  });
-
+  const server = http.createServer(app);
   hub = await startHub(server, config, { warmTracker, cluster });
+
+  await new Promise<void>((resolve) => {
+    server.listen(config.PORT, () => {
+      logger.info(
+        { port: config.PORT, env: config.NODE_ENV, instanceId: config.INSTANCE_ID },
+        'Krikbuzz server listening'
+      );
+      resolve();
+    });
+  });
   const syncUsageTimer = setInterval(() => {
     void llmRouter.syncFromStore();
   }, 60_000);
