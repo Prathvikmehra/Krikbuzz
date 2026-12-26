@@ -231,4 +231,60 @@ describe('ask/renderAnswer & validateAnswer', () => {
       validateAnswer('Contact fan@example.com for game 6 scores.', facts, ROSTER, baseline)
     ).toEqual({ ok: false, reason: 'pii_or_id' });
   });
+
+  it('rejects JUDGMENT_WORDS unless already part of the deterministic template (including strict leading exception)', () => {
+    const bpFacts = makeFacts(
+      'best_player',
+      {
+        scope: 'current',
+        topBatters: [{ name: 'Aarav Patel', runs: 31 }],
+        topBowlers: [{ name: 'Meet Pandya', wickets: 2, runs: 14 }]
+      },
+      {
+        allowedNumbers: new Set(['6', '31', '2', '14']),
+        allowedNames: new Set(['Aarav Patel', 'Meet Pandya', 'Kalol Kings'])
+      }
+    );
+    const bpBaseline =
+      "Top run-scorer: Aarav Patel (31 runs). Leading wicket-taker: Meet Pandya (2/14). I don't rate players beyond the numbers.";
+
+    expect(
+      validateAnswer('Kalol Kings are ahead with Aarav Patel on 31 runs.', bpFacts, ROSTER, bpBaseline)
+    ).toEqual({ ok: false, reason: 'judgment_word:ahead' });
+    expect(
+      validateAnswer('Aarav Patel looks comfortably placed on 31 runs.', bpFacts, ROSTER, bpBaseline)
+    ).toEqual({ ok: false, reason: 'judgment_word:comfortably' });
+    expect(
+      validateAnswer('Aarav Patel is on track with 31 runs.', bpFacts, ROSTER, bpBaseline)
+    ).toEqual({ ok: false, reason: 'judgment_word:on track' });
+    expect(
+      validateAnswer('Kalol Kings are under pressure despite 31 runs.', bpFacts, ROSTER, bpBaseline)
+    ).toEqual({ ok: false, reason: 'judgment_word:pressure' });
+
+    // "leading wicket-taker" in template -> allowed; standalone "leading" -> rejected
+    expect(
+      validateAnswer(
+        'Aarav Patel has 31 runs and Meet Pandya is leading wicket-taker with 2 wickets.',
+        bpFacts,
+        ROSTER,
+        bpBaseline
+      )
+    ).toEqual({ ok: true });
+    expect(
+      validateAnswer(
+        'Meet Pandya is leading the bowling attack with 2 wickets.',
+        bpFacts,
+        ROSTER,
+        bpBaseline
+      )
+    ).toEqual({ ok: false, reason: 'judgment_word:leading' });
+    expect(
+      validateAnswer(
+        'Aarav Patel is the leading run-scorer with 31 runs.',
+        bpFacts,
+        ROSTER,
+        bpBaseline
+      )
+    ).toEqual({ ok: false, reason: 'judgment_word:leading' });
+  });
 });

@@ -3,24 +3,26 @@
  * Requires --real, persists attempts to llm_usage, and prints per-lane usage delta after the run.
  */
 import { AskService } from '../src/ask/service';
+import { loadConfig } from '../src/config';
 import { createLlmRouterFromConfig } from '../src/llm/router';
 import {
   closeScriptDb,
   openScriptUsageStore,
   printUsageDelta,
-  requireRealFlag,
   snapshotRouterCalls
 } from './scriptHelpers';
 
 async function main(): Promise<void> {
-  const config = requireRealFlag('askcheck');
+  const isReal = process.argv.includes('--real');
+  process.env.LLM_ENABLED = isReal ? 'true' : 'false';
+  const config = loadConfig();
   const question = process.argv
     .slice(2)
     .filter((arg) => arg !== '--real')
     .join(' ')
     .trim();
   if (!question) {
-    console.error('Usage: npm run askcheck -- --real "<question>"');
+    console.error('Usage: npm run askcheck -- [--real] "<question>"');
     process.exitCode = 1;
     return;
   }

@@ -64,7 +64,6 @@ function getMatchRoster(match: MatchRow, gameBalls: BallRow[]): string[] {
 }
 
 const MULTI_FACT_PHRASE_INTENTS = new Set<AskIntent>([
-  'match_status',
   'best_player',
   'partnership',
   'last_wicket',

@@ -7,8 +7,39 @@ import { Facts } from './types';
 
 export type AnswerValidation = { ok: true } | { ok: false; reason: string };
 
+export const JUDGMENT_WORDS: readonly string[] = [
+  'ahead',
+  'behind',
+  'winning',
+  'losing',
+  'favourite',
+  'favourites',
+  'likely',
+  'unlikely',
+  'chances',
+  'on track',
+  'comfortable',
+  'comfortably',
+  'struggling',
+  'dominating',
+  'dominant',
+  'collapse',
+  'in trouble',
+  'in control',
+  'advantage',
+  'momentum',
+  'pressure'
+];
+
+const ALLOWED_LEADING_PHRASES = ['leading wicket-taker', 'leading run-scorer'] as const;
+
 const EMAIL_OR_UUID_RE =
   /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+function escapePhraseRegex(phrase: string): RegExp {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return new RegExp(`\\b${escaped}\\b`, 'i');
+}
 
 export function validateAnswer(
   text: string,
@@ -47,10 +78,30 @@ export function validateAnswer(
 
   const baselineLower = templateAnswer.toLowerCase();
   for (const phrase of BANNED_CLAIM_PHRASES) {
-    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-    const re = new RegExp(`\\b${escaped}\\b`, 'i');
+    const re = escapePhraseRegex(phrase);
     if (re.test(trimmed) && !re.test(baselineLower)) {
       return { ok: false, reason: `claim_word:${phrase}` };
+    }
+  }
+
+  for (const phrase of JUDGMENT_WORDS) {
+    const re = escapePhraseRegex(phrase);
+    if (re.test(trimmed) && !re.test(baselineLower)) {
+      return { ok: false, reason: `judgment_word:${phrase}` };
+    }
+  }
+
+  // "leading" is permitted ONLY inside "leading wicket-taker" / "leading run-scorer" already in the template.
+  if (/\bleading\b/i.test(trimmed)) {
+    let remaining = trimmed;
+    for (const allowed of ALLOWED_LEADING_PHRASES) {
+      const reAllowed = new RegExp(`\\b${allowed}\\b`, 'gi');
+      if (reAllowed.test(baselineLower)) {
+        remaining = remaining.replace(reAllowed, ' ');
+      }
+    }
+    if (/\bleading\b/i.test(remaining)) {
+      return { ok: false, reason: 'judgment_word:leading' };
     }
   }
 

@@ -147,9 +147,13 @@ describe('ask integration', () => {
     // Seed crafted chase game
     await seedCraftedChaseMatch();
 
-    // Inject fake phrasing LLM that invents numbers -> validator must fall back to template!
+    // Inject fake phrasing LLM that invents numbers or uses judgment words -> validator falls back to template!
+    // Also verify match_status NEVER calls LLM phrasing at all.
     const hallucinatingGroq = new FakeProvider('groq', [
-      'Aarav Patel scored 999 runs and broke every record today!'
+      'Aarav Patel scored 999 runs and broke every record today!',
+      'Kalol Kings are ahead after game 1!',
+      'Kalol Kings are comfortably placed with 10 runs!',
+      'Kalol Kings are on track right now!'
     ]);
     const phraserRouter = new LlmRouter({
       providers: { groq: hallucinatingGroq },
@@ -172,7 +176,38 @@ describe('ask integration', () => {
       }
     });
 
-    // Top scorer (tied at 10) + multi-fact phrasing hallucinated 999 rejected so 999 never appears
+    // match_status MUST stay template-only (zero LLM calls)
+    const statusTemplateOnly = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'Who is winning right now?' });
+    expect(statusTemplateOnly.status).toBe(200);
+    expect(statusTemplateOnly.body.intent).toBe('match_status');
+    expect(statusTemplateOnly.body.grounded).toBe(true);
+    expect(statusTemplateOnly.body.answer).toContain('Kalol Kings scored 22.');
+    expect(hallucinatingGroq.calls).toHaveLength(0);
+
+    // Multi-fact intent with FakeProvider inventing 999 -> rejected, template returned
+    const hallucinationRes = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'Who was the last wicket?' });
+    expect(hallucinationRes.status).toBe(200);
+    expect(hallucinationRes.body.intent).toBe('last_wicket');
+    expect(hallucinationRes.body.grounded).toBe(true);
+    expect(hallucinationRes.body.answer).not.toContain('999');
+    expect(hallucinationRes.body.answer).toContain('Aarav Patel');
+    expect(hallucinatingGroq.calls).toHaveLength(1);
+
+    // Judgment words from FakeProvider ("ahead", "comfortably placed", "on track") -> rejected; template used
+    for (const q of ['Who is the best player?', 'What is the current partnership?', 'Who was the last wicket?']) {
+      const judgedRes = await request(app)
+        .post('/api/matches/demo/ask')
+        .send({ question: q });
+      expect(judgedRes.status).toBe(200);
+      expect(judgedRes.body.answer).not.toMatch(/\bahead\b|\bcomfortably\b|\bon track\b/i);
+    }
+    expect(hallucinatingGroq.calls).toHaveLength(4);
+
+    // Top scorer (tied at 10)
     const topRes = await request(offlineApp)
       .post('/api/matches/demo/ask')
       .send({ question: 'Who is the top scorer?' });
@@ -182,15 +217,6 @@ describe('ask integration', () => {
     expect(topRes.body.answer).toContain('Aarav Patel');
     expect(topRes.body.answer).toContain('Devansh Shah');
     expect(topRes.body.answer).toContain('10 runs');
-
-    const hallucinationRes = await request(app)
-      .post('/api/matches/demo/ask')
-      .send({ question: 'Who is winning right now?' });
-    expect(hallucinationRes.status).toBe(200);
-    expect(hallucinationRes.body.intent).toBe('match_status');
-    expect(hallucinationRes.body.grounded).toBe(true);
-    expect(hallucinationRes.body.answer).not.toContain('999');
-    expect(hallucinatingGroq.calls).toHaveLength(1);
 
     // Offline router with pre-seeded limit check: remove unused offlineApp duplicate declarations below if any
     const unusedPlaceholder = false;
@@ -485,8 +511,8 @@ describe('ask integration', () => {
     expect(lbRes.body.answer).not.toContain(signupRes.body.user.id);
 
     // Rate limit: 10 questions/min allowed on `app`, 11th -> 429 with Retry-After
-    // (`app` already had 1 request above, so send 9 more -> 200, then 11th -> 429)
-    for (let i = 0; i < 9; i++) {
+    // (`app` already had 5 requests above, so send 5 more -> 200, then 11th -> 429)
+    for (let i = 0; i < 5; i++) {
       const ok = await request(app)
         .post('/api/matches/demo/ask')
         .send({ question: 'What is the target?' });
