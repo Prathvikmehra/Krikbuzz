@@ -31,7 +31,7 @@ const TAB_LIST: readonly {
   { id: 'live', label: 'Live', icon: Radio },
   { id: 'scorecard', label: 'Scorecard', icon: ClipboardList },
   { id: 'predict', label: 'Predict', icon: Target },
-  { id: 'leaderboard', label: 'Board', ariaLabel: 'Leaderboard', icon: Trophy },
+  { id: 'leaderboard', label: 'Board', ariaLabel: 'Leaderboard (Board)', icon: Trophy },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'ask', label: 'Ask', icon: Sparkles }
 ];
