@@ -425,7 +425,6 @@
       "{dismissed} is bowled, {bowler} sends a fierce delivery"
     ],
     "wicket_caught": [
-      "swung too early and {dismissed} is caught near the turf",
       "{dismissed} is caught magnificently by {bowler}",
       "{dismissed} flies high then is caught cleanly",
       "{bowler} draws a beautiful catch to dismiss {dismissed}",
@@ -439,7 +438,6 @@
       "{dismissed} is caught high, no chance left",
       "{bowler} nails a catch, {dismissed} departs",
       "{dismissed} is caught, the ball whistles away",
-      "{bowler} grabs a clean catch, {dismissed} out",
       "{dismissed} is caught, the field erupts",
       "{bowler} claims a brilliant catch to dismiss {dismissed}",
       "{dismissed} is caught, the shot never lands",
@@ -575,7 +573,6 @@
       "run out shock as {dismissed} stumbles, no‑ball surprise 🌟"
     ],
     "wicket_stumped_wide": [
-      "{dismissed} is stumped off a wide by {bowler} in this over",
       "stumped! {dismissed} missed the ball and {bowler} whistles a wide",
       "{bowler} delivers a wide and {dismissed} is promptly stumped",
       "{dismissed} drifts wide, {bowler} snatches a stumping chance",

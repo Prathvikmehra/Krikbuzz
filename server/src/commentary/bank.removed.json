@@ -5,5 +5,8 @@
   "{dismissed} is run out at the non‑crease",
   "sliced away and {dismissed} is confirmed as the catch sticks",
   "stumped! {dismissed} loses his wicket to {bowler}",
-  "that siren sounds for a no-ball and {batter} sweeps {bowler} away for runs"
+  "that siren sounds for a no-ball and {batter} sweeps {bowler} away for runs",
+  "{bowler} grabs a clean catch, {dismissed} out",
+  "swung too early and {dismissed} is caught near the turf",
+  "{dismissed} is stumped off a wide by {bowler} in this over"
 ]
