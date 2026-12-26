@@ -81,7 +81,7 @@ const envSchema = z
     GROQ_120B_RPD: z.coerce.number().int().min(0).default(85),
     GEMINI_RPM: z.coerce.number().int().min(1).default(12),
     GEMINI_RPD: z.coerce.number().int().min(0).default(440),
-    LLM_ORDER_MODERATION: z.string().trim().default('gemini-lite,groq-120b,groq-20b'),
+    LLM_ORDER_MODERATION: z.string().trim().default('groq-20b,gemini-lite,groq-120b'),
     LLM_ORDER_COMMENTARY: z.string().trim().default('gemini-lite,groq-20b'),
     LLM_ORDER_ASK: z.string().trim().default('groq-120b,gemini-lite,groq-20b'),
     LLM_ORDER_SUMMARY: z.string().trim().default('groq-20b,gemini-lite'),

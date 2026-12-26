@@ -85,6 +85,13 @@ export interface LlmStatsSnapshot {
   purposes: Record<LlmPurpose, PurposeStats>;
 }
 
+export interface ModerationLatencySummary {
+  count: number;
+  p50Ms: number;
+  p95Ms: number;
+  lastLane: string | null;
+}
+
 export interface PublicLlmStatus {
   enabled: boolean;
   lanes: Array<{
@@ -99,6 +106,9 @@ export interface PublicLlmStatus {
     capToday: number | null;
   }>;
   providersEnabledPerPurpose: Record<LlmPurpose, string[]>;
+  latency: {
+    moderation: ModerationLatencySummary;
+  };
 }
 
 export interface LlmRouterOptions {
@@ -150,6 +160,13 @@ const RESERVE_RATIO_FOR_HIGH = 0.3;
 const DEFAULT_BREAKER_MS = 30_000;
 const BREAKER_FAILURE_THRESHOLD = 3;
 const LONG_RETRY_EXHAUST_MS = 10 * 60_000;
+const LATENCY_WINDOW_MAX = 50;
+
+interface ModerationLatencyEntry {
+  ms: number;
+  lane: string;
+  outcome: string;
+}
 
 function utcDateKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -219,6 +236,7 @@ export class LlmRouter {
   };
   private readonly warn80Today = new Set<LlmPurpose>();
   private readonly budgetWarnedToday = new Set<LlmPurpose>();
+  private readonly moderationLatencies: ModerationLatencyEntry[] = [];
   private dbWriteErrorLogged = false;
   private currentDateUtc: string;
   private currentHourUtc: string;
@@ -480,7 +498,37 @@ export class LlmRouter {
         usedToday: snap.purposes[p].dailyUsed,
         capToday: snap.purposes[p].dailyMax
       })),
-      providersEnabledPerPurpose
+      providersEnabledPerPurpose,
+      latency: {
+        moderation: this.getModerationLatencySummary()
+      }
+    };
+  }
+
+  private recordModerationLatency(ms: number, lane: string, outcome: string): void {
+    this.moderationLatencies.push({
+      ms: Math.max(0, Math.round(ms)),
+      lane,
+      outcome
+    });
+    if (this.moderationLatencies.length > LATENCY_WINDOW_MAX) {
+      this.moderationLatencies.shift();
+    }
+  }
+
+  private getModerationLatencySummary(): ModerationLatencySummary {
+    const count = this.moderationLatencies.length;
+    if (count === 0) {
+      return { count: 0, p50Ms: 0, p95Ms: 0, lastLane: null };
+    }
+    const sorted = this.moderationLatencies.map((e) => e.ms).sort((a, b) => a - b);
+    const p50Idx = Math.min(count - 1, Math.max(0, Math.ceil(0.5 * count) - 1));
+    const p95Idx = Math.min(count - 1, Math.max(0, Math.ceil(0.95 * count) - 1));
+    return {
+      count,
+      p50Ms: sorted[p50Idx],
+      p95Ms: sorted[p95Idx],
+      lastLane: this.moderationLatencies[count - 1].lane
     };
   }
 
@@ -746,10 +794,14 @@ export class LlmRouter {
             : remainingBudget;
 
           attemptedProvider = true;
+          const callStarted = this.now();
           try {
             const completion = lane.provider.completeWithUsage
               ? await lane.provider.completeWithUsage({ ...req, timeoutMs: perLaneTimeoutMs })
               : { text: await lane.provider.complete({ ...req, timeoutMs: perLaneTimeoutMs }), tokens: 0 };
+            if (purpose === 'moderation') {
+              this.recordModerationLatency(this.now() - callStarted, laneId, 'ok');
+            }
             const tokens = completion.tokens ?? 0;
             this.recordSuccess(laneId);
             await this.persistAttempt(laneId, purpose, tokens);
@@ -774,6 +826,9 @@ export class LlmRouter {
             } else if (/timed out/i.test(errMsg)) {
               outcome = 'attempted:timeout';
               sawTimeout = true;
+            }
+            if (purpose === 'moderation') {
+              this.recordModerationLatency(this.now() - callStarted, laneId, outcome);
             }
             laneOutcomes.push({ lane: laneId, outcome });
             const bodySnippet =

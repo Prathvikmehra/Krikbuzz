@@ -200,5 +200,8 @@ describe('cluster/config & app observability', () => {
     });
     expect(typeof status.body.uptimeSeconds).toBe('number');
     expect(status.body.llm.providersEnabledPerPurpose).toBeDefined();
+    expect(status.body.llm.latency).toEqual({
+      moderation: { count: 0, p50Ms: 0, p95Ms: 0, lastLane: null }
+    });
   });
 });

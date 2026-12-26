@@ -121,10 +121,11 @@ During a total LLM outage, pure Latin/ASCII messages **fail open** with `moderat
 
 ## LLM provider layer: order, token buckets, circuit breaker
 
-`LlmRouter` (`server/src/llm/router.ts`) serves moderation today and commentary/Ask tomorrow:
-- **Per-purpose order**: `LLM_ORDER_MODERATION` (`gemini,groq`), `LLM_ORDER_COMMENTARY` (`groq,gemini`), `LLM_ORDER_ASK` (`groq,gemini`), automatically skipping any provider without an API key.
-- **Model configuration**: `GROQ_MODEL=openai/gpt-oss-20b` (with `reasoning_effort: "low"` and `max_tokens >= 256` so reasoning tokens never starve JSON output) and `GEMINI_MODEL=gemini-3.5-flash-lite`.
-- **Token buckets**: continuous RPM buckets (`GROQ_RPM=25`, `GEMINI_RPM=10`) prevent exceeding free-tier quotas and reserve Groq headroom for Day 4 commentary.
+`LlmRouter` (`server/src/llm/router.ts`) serves moderation, commentary, Ask, and innings summaries:
+- **Per-purpose order**: `LLM_ORDER_MODERATION` (`groq-20b,gemini-lite,groq-120b`), `LLM_ORDER_COMMENTARY` (`gemini-lite,groq-20b`), `LLM_ORDER_ASK` (`groq-120b,gemini-lite,groq-20b`), `LLM_ORDER_SUMMARY` (`groq-20b,gemini-lite`), automatically skipping any lane without an API key.
+- **Moderation latency priority**: `moderation` puts `groq-20b` first because Groq answers in ~0.4 s vs 1–2 s on Gemini, keeping HTTP `POST /chat` snappy while leaving `groq-120b` free for `ask` (`groq-20b` otherwise serves only as a commentary fallback and light summary lane).
+- **Model configuration**: `GROQ_MODEL=openai/gpt-oss-20b`, `GROQ_120B_MODEL=openai/gpt-oss-120b` (with `reasoning_effort: "low"` and `max_tokens >= 256` so reasoning tokens never starve JSON output), and `GEMINI_MODEL=gemini-3.5-flash-lite`.
+- **Token buckets**: continuous RPM buckets (`GEMINI_RPM=12`, `GROQ_RPM=8`, `GROQ_120B_RPM=8`, scaled by `INSTANCE_COUNT`) prevent exceeding free-tier quotas.
 - **Circuit breaker**: 3 consecutive failures or any HTTP `429` opens a provider's breaker for 30 s (or `Retry-After` if longer), shifting traffic immediately to the fallback provider.
 - **Concurrency cap**: bounds in-flight requests per purpose (moderation max 4) so slow upstream calls cannot exhaust sockets.
 
@@ -144,7 +145,8 @@ Ask-the-match (`server/src/ask/`), ball commentary (`server/src/commentary/`), a
 
 Free-tier provider quotas total roughly 700 calls/day across Gemini (`15 RPM / 500 RPD`) and Groq (`10 RPM / 100 RPD` per `gpt-oss` model), and providers reset daily windows asynchronously rather than strictly at UTC midnight. To prevent quota exhaustion:
 - **Lanes (`provider + model`)**: `gemini-lite` (`12 RPM / 440 RPD`), `groq-20b` (`8 RPM / 85 RPD`), and `groq-120b` (`8 RPM / 85 RPD`) apply a ~12% safety margin. Each instance divides its in-memory RPM buckets by `INSTANCE_COUNT`.
-- **Daily shares & hourly commentary cap**: `moderation` (`250`), `ask` (`150`), `summary` (`40`), and `commentary` (`150/day`, `40/hour`) prevent any single background feature from starving interactive moderation or Q&A. Low-priority tasks (`commentary`, `summary`) cannot consume a lane's final 30% per-minute bucket headroom.
+- **Daily shares & hourly commentary cap**: `moderation` (`250`, lane order `groq-20b,gemini-lite,groq-120b` so live chat keeps ~0.4 s latency without competing with Ask's `groq-120b` preference), `ask` (`150`), `summary` (`40`), and `commentary` (`150/day`, `40/hour`) prevent any single background feature from starving interactive moderation or Q&A. Low-priority tasks (`commentary`, `summary`) cannot consume a lane's final 30% per-minute bucket headroom.
+- **Moderation latency tracking**: `LlmRouter` keeps a rolling 50-call window `(ms, lane, outcome)` of `moderation` LLM attempts and exposes `{ count, p50Ms, p95Ms, lastLane }` under `llm.latency.moderation` in `GET /api/status`.
 - **Persistent usage mirror (`llm_usage`)**: every attempt reaching a provider increments `llm_usage(day, lane, purpose)` via `INSERT ... ON CONFLICT DO UPDATE`. The router loads today's counts at boot and syncs every 60 s so restarts and multi-instance deployments respect shared daily caps (failing gracefully back to memory counters if DB writes fail).
 - **Provider authority on 429**: HTTP `429` responses with `Retry-After > 10 min` mark that lane `exhausted` until the reset time; short backoffs trigger the 30 s circuit breaker. Every failure reason (`budget`, `capacity`, `timeout`, `http_<status>`, `parse`, `validation`, `circuit_open`) is tracked in `llmStats()` and exposed cleanly (without keys) via `GET /api/status`.
 

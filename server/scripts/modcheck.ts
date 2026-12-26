@@ -60,6 +60,7 @@ async function main(): Promise<void> {
           verdict,
           category,
           provider: trace.provider ?? null,
+          lane: trace.lane ?? null,
           latencyMs: trace.latencyMs,
           providerErrors: trace.providerErrors
         },

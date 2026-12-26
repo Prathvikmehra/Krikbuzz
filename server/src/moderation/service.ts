@@ -18,6 +18,7 @@ export interface ModerationTrace {
   decision: ModerationDecision;
   layer: 'rules' | 'llm' | 'fail_open' | 'unavailable';
   provider?: string;
+  lane?: string;
   latencyMs: number;
   providerErrors: string[];
 }
@@ -273,6 +274,7 @@ export class ModerationService {
       decision,
       layer: 'llm',
       provider: llmRes.provider,
+      lane: llmRes.lane,
       latencyMs: this.now() - started,
       providerErrors: llmRes.errors
     };

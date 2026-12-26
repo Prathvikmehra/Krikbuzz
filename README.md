@@ -58,7 +58,7 @@ Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authen
 | `INSTANCE_ID` | No | `RENDER_INSTANCE_ID` / UUID | Identifier returned in `X-Instance-Id`, WebSocket `hello`, and `/api/status` |
 | `CLUSTER_RECONCILE_MS` | No | `5000` | Interval (ms) checking Postgres for missed tail balls across cluster instances |
 | `LLM_ENABLED` | No | `true` | Master kill switch (`false` skips all LLM calls cleanly; `.env.example` sets `false` for local dev) |
-| `LLM_ORDER_MODERATION` | No | `gemini-lite,groq-120b,groq-20b` | Lane preference order for chat moderation (`high` priority) |
+| `LLM_ORDER_MODERATION` | No | `groq-20b,gemini-lite,groq-120b` | Lane preference order for chat moderation (`high` priority; prefers fast ~0.4 s Groq 20B) |
 | `LLM_ORDER_COMMENTARY` | No | `gemini-lite,groq-20b` | Lane preference order for live ball commentary (`low` priority) |
 | `LLM_ORDER_ASK` | No | `groq-120b,gemini-lite,groq-20b` | Lane preference order for Ask-the-match (`high` priority) |
 | `LLM_ORDER_SUMMARY` | No | `groq-20b,gemini-lite` | Lane preference order for innings summaries (`low` priority) |
@@ -82,7 +82,8 @@ Real free-tier limits vs Krikbuzz lane caps (~12% safety margin):
 | `groq-20b` | Groq `openai/gpt-oss-20b` | 10 RPM, 100 RPD, 8K TPM, 200K TPD | 8 RPM, 85 RPD |
 | `groq-120b` | Groq `openai/gpt-oss-120b` | 10 RPM, 100 RPD, 8K TPM, 200K TPD | 8 RPM, 85 RPD |
 
-- **Per-purpose daily shares**: `moderation` `250`, `ask` `150`, `summary` `40`, `commentary` `150` (`40/hour`), persisted in Postgres (`llm_usage`) so restarts and multiple instances cannot overspend. Low-priority tasks (`commentary`, `summary`) never take a lane's last 30% per-minute headroom.
+- **Per-purpose lane order & shares**: `moderation` defaults to `groq-20b,gemini-lite,groq-120b` (`250/day`, using `groq-20b` first for ~0.4 s chat response while leaving `groq-120b` free for `ask`), `ask` defaults to `groq-120b,gemini-lite,groq-20b` (`150/day`), `summary` defaults to `groq-20b,gemini-lite` (`40/day`), and `commentary` defaults to `gemini-lite,groq-20b` (`150/day`, `40/hour`), all persisted in Postgres (`llm_usage`) so restarts and multiple instances cannot overspend. Low-priority tasks (`commentary`, `summary`) never take a lane's last 30% per-minute headroom.
+- **Latency observability**: `LlmRouter` keeps a rolling window of the last 50 `moderation` LLM calls and publishes `{ count, p50Ms, p95Ms, lastLane }` at `llm.latency.moderation` in `GET /api/status`.
 - **When a share is exhausted**: `LlmRouter` never throws and returns `{ ok: false, reason: 'budget' | 'capacity' }`. Commentary drops seamlessly to the AI-written phrasebook (`bank`), Ask skips phrasing past 60% daily usage and answers via deterministic rules/templates, and moderation continues enforcing Layer 1 rules (failing open as `rules_only` for pure ASCII and holding non-Latin text with `503 MODERATION_UNAVAILABLE`).
 ## AI commentary, honestly
 
@@ -160,7 +161,7 @@ Each `BallDto` in `/state`, `/balls`, and live WebSocket `ball` messages include
 - **Rate limits (per user ID, never by IP)**: `5` accepted messages per `10 s` and `15` total attempts per `10 s`. Exceeding either returns `429 RATE_LIMITED` with a `Retry-After` header (seconds) and `details.retryAfterMs`. Blocked (`422`) messages release the 5-message acceptance slot.
 - **Moderation layers**:
   1. **Layer 1 (Rules)**: Unicode NFKC/NFC, Devanagari nukta/ZWJ/anusvara normalization, leetspeak/separator/consonant-skeleton normalization, English/Hinglish/Devanagari/Gujarati word-boundary rules, directed-insult proximity checks (Latin + Devanagari + mixed), threats, self-harm, and spam links/phones—while allowing normal cricket banter (`"killer yorker"`, `"smashed it"`). Blocks return `422 MESSAGE_BLOCKED` with `details.category` and write a 60-char excerpt to `moderation_log`.
-  2. **Layer 2 (LLM)**: If rules pass and text has `>= 2` words or non-Latin letters, checks via the multilingual LLM prompt inside a 2.5 s split budget across configured lanes (`gemini-lite`, `groq-120b`, `groq-20b`) with a 10-minute (2000-entry) LRU verdict cache. During a total LLM outage or daily share exhaustion, pure Latin/ASCII messages fail open (`rules_only`), while non-Latin messages are held with `503 MODERATION_UNAVAILABLE`.
+  2. **Layer 2 (LLM)**: If rules pass and text has `>= 2` words or non-Latin letters, checks via the multilingual LLM prompt inside a 2.5 s split budget across configured lanes (`groq-20b`, `gemini-lite`, `groq-120b`) with a 10-minute (2000-entry) LRU verdict cache. During a total LLM outage or daily share exhaustion, pure Latin/ASCII messages fail open (`rules_only`), while non-Latin messages are held with `503 MODERATION_UNAVAILABLE`.
 
 ## Predictions & Scoring
 

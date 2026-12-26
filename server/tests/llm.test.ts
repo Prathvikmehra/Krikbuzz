@@ -2,8 +2,9 @@
  * Unit tests for the lane-based LlmRouter: lane selection, daily/hourly caps, DB persistence, 429 exhaustion, and stats.
  */
 import { describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config';
 import { FakeProvider } from '../src/llm/fake';
-import { LlmRouter } from '../src/llm/router';
+import { describeLlmConfig, LlmRouter } from '../src/llm/router';
 import { LlmCallError, LlmRequest } from '../src/llm/types';
 import { InMemoryUsageStore } from '../src/llm/usageRepo';
 
@@ -312,6 +313,81 @@ describe('llm/router', () => {
         { lane: 'gemini-lite', outcome: 'skipped:rpm_reserve' },
         { lane: 'groq-20b', outcome: 'skipped:exhausted' }
       ]
+    });
+  });
+
+  it('defaults moderation lane order to [groq-20b, gemini-lite, groq-120b] and tracks rolling 50-call moderation latency', async () => {
+    const cfg = loadConfig({
+      DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/dev',
+      JWT_SECRET: 'secret-key-with-more-than-32-characters',
+      GROQ_API_KEY: 'fake-groq',
+      GEMINI_API_KEY: 'fake-gemini'
+    });
+    const desc = describeLlmConfig(cfg) as {
+      purposes: { moderation: { lanes: string[] } };
+    };
+    expect(desc.purposes.moderation.lanes).toEqual(['groq-20b', 'gemini-lite', 'groq-120b']);
+
+    let clock = 1_000_000;
+    const durations = Array.from({ length: 55 }, (_, idx) => (idx + 1) * 10);
+    let callIdx = 0;
+    const makeTimedProvider = (name: string, durationMs: number) => ({
+      name,
+      async complete() {
+        clock += durationMs;
+        return '{"verdict":"allow","category":"other"}';
+      }
+    });
+
+    const seqRouter = new LlmRouter({
+      lanes: [
+        {
+          id: 'groq-20b',
+          provider: {
+            name: 'groq',
+            async complete() {
+              const ms = durations[callIdx++];
+              clock += ms;
+              return 'ok';
+            }
+          },
+          rpm: 200,
+          rpd: 500
+        },
+        {
+          id: 'gemini-lite',
+          provider: makeTimedProvider('gemini', 800),
+          rpm: 200,
+          rpd: 500
+        }
+      ],
+      orders: {
+        moderation: ['groq-20b', 'gemini-lite'],
+        ask: ['gemini-lite']
+      },
+      now: () => clock
+    });
+
+    expect(seqRouter.getPublicStatus().latency.moderation).toEqual({
+      count: 0,
+      p50Ms: 0,
+      p95Ms: 0,
+      lastLane: null
+    });
+
+    await seqRouter.complete('ask', sampleReq);
+    expect(seqRouter.getPublicStatus().latency.moderation.count).toBe(0);
+
+    for (let i = 0; i < 55; i++) {
+      await seqRouter.complete('moderation', sampleReq);
+    }
+
+    // Window holds 60, 70, ..., 550 (50 items). p50 (idx 24) = 300, p95 (idx 47) = 530.
+    expect(seqRouter.getPublicStatus().latency.moderation).toEqual({
+      count: 50,
+      p50Ms: 300,
+      p95Ms: 530,
+      lastLane: 'groq-20b'
     });
   });
 });
