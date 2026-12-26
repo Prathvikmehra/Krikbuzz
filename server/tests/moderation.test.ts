@@ -70,6 +70,11 @@ describe('moderation/rules', () => {
     ['@rohan loser', 'harassment'],
     ['visit https://scam.example.com now', 'spam'],
     ['call me at 9876543210', 'spam'],
+    ['call me 9876543210', 'spam'],
+    ['whatsapp +91 98765 43210', 'spam'],
+    ['98765-43210 dm', 'spam'],
+    ['9 8 7 6 5 4 3 2 1 0', 'spam'],
+    ['+44 7911 123456', 'spam'],
     ['dm me for free coins', 'spam'],
     ['reach me at spam@example.com', 'spam'],
     ['aaaaaaaaaaaaaaaaaaaa', 'spam'],
@@ -138,7 +143,15 @@ describe('moderation/rules', () => {
     'dhokla vada pav chutney aur lassi',
     'bhai behen mata pita dada sab dekh rahe',
     'मेरी माँ और भाई भी मैच देख रहे हैं',
-    'आज तो धोकला और लस्सी के साथ मैच मजा आएगा'
+    'आज तो धोकला और लस्सी के साथ मैच मजा आएगा',
+    // Timestamps, counts, order numbers, overs, scores, years must not trigger phone spam
+    'check 1798282246308',
+    'msg 1798282246',
+    'test 1234567890',
+    'cluster check 12345',
+    'ball 4.3 scored 117 runs in 2026',
+    'hello 1699999999999 world',
+    'order 55501234567'
   ];
 
   it.each(mustPass)('MUST-PASS: %s', (text) => {

@@ -351,19 +351,19 @@ const SEXUAL_HARASSMENT_TOKENS = new Set(['rapist']);
 
 const URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]{2,}\.(?:com|in|org|net|io|co|xyz|me|gg|ly)\b/i;
 const EMAIL_RE = /\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/i;
-const PHONE_CANDIDATE_RE = /(?:\+?\d[\d\s\-()]{6,}\d)/g;
+// Indian mobile: 10 digits starting with 6-9, optional +91/91/0 prefix, grouped with spaces/dots/dashes.
+const INDIAN_MOBILE_RE =
+  /(?<!\d)(?:\+?91[\s.\-()]{0,3}|0[\s.\-()]{0,3})?[6-9](?:[\s.\-]?\d){9}(?!\d)/;
+// International phone: leading '+' followed by 10-14 digits (grouped or plain), leaving timestamps untouched.
+const INTL_PHONE_RE = /(?<!\d)\+(?:[\s.\-()]{0,2}\d){10,14}(?!\d)/;
 const CHAR_FLOOD_RE = /(.)\1{14,}/;
 
 function hasSpam(cleanLower: string): boolean {
   if (URL_RE.test(cleanLower) || EMAIL_RE.test(cleanLower) || CHAR_FLOOD_RE.test(cleanLower)) {
     return true;
   }
-  const phoneMatches = cleanLower.match(PHONE_CANDIDATE_RE);
-  if (phoneMatches) {
-    for (const m of phoneMatches) {
-      const digits = m.replace(/\D/g, '');
-      if (digits.length >= 7) return true;
-    }
+  if (INDIAN_MOBILE_RE.test(cleanLower) || INTL_PHONE_RE.test(cleanLower)) {
+    return true;
   }
   if (/\bdm\s+me\b|\binbox\s+me\b|\bwhatsapp\s+me\b|\btelegram\s+me\b/.test(cleanLower)) {
     return true;
