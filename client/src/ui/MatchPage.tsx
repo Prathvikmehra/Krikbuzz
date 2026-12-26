@@ -64,10 +64,12 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
     setChatAnnouncement((prev) => ({ text, key: (prev?.key ?? 0) + 1 }));
   }, []);
 
+  const hasScoreboard = Boolean(match && match.status !== 'upcoming' && matchState);
+
   // Observe whether MatchHero is in view so MiniScorebar mounts only when scrolled past it.
   useEffect(() => {
     const el = heroRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
+    if (!hasScoreboard || !el || typeof IntersectionObserver === 'undefined') {
       setHeroVisible(true);
       return;
     }
@@ -77,11 +79,11 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
           setHeroVisible(entries[0].isIntersecting);
         }
       },
-      { threshold: 0.05 }
+      { rootMargin: '-56px 0px 0px 0px', threshold: 0.02 }
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [match, matchState]);
+  }, [hasScoreboard]);
 
   // Refresh user predictions on over_scored even when viewing another tab so LiveAnnouncer stays accurate.
   useEffect(() => {
