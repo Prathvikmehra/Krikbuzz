@@ -37,14 +37,21 @@ const TAB_LIST: readonly {
 ];
 
 export function Tabs({ activeTab, onChange, belowMiniBar = false }: TabsProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
   const btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const mountedRef = useRef(false);
 
   useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
     const idx = TAB_LIST.findIndex((t) => t.id === activeTab);
-    if (idx === -1) return;
-    const btn = btnRefs.current[idx];
-    if (btn && typeof btn.scrollIntoView === 'function') {
-      btn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
+    const btn = idx >= 0 ? btnRefs.current[idx] : null;
+    const container = listRef.current;
+    if (btn && container) {
+      const targetLeft = btn.offsetLeft - container.clientWidth / 2 + btn.offsetWidth / 2;
+      container.scrollLeft = Math.max(0, targetLeft);
     }
   }, [activeTab]);
 
@@ -65,7 +72,7 @@ export function Tabs({ activeTab, onChange, belowMiniBar = false }: TabsProps) {
   return (
     <div className={`tablist-shell${belowMiniBar ? ' tablist-shell-with-mini' : ''}`}>
       <div className="tablist-scroller">
-        <div className="tablist" role="tablist" aria-label="Match sections">
+        <div ref={listRef} className="tablist" role="tablist" aria-label="Match sections">
           {TAB_LIST.map((tab, idx) => {
             const selected = tab.id === activeTab;
             return (
