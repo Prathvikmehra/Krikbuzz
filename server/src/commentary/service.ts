@@ -13,7 +13,7 @@ import { BoostStore } from './boostRepo';
 import { buildCommentaryPrompt } from './prompt';
 import { templateCommentary } from './template';
 import { validateCommentary } from './validate';
-import { WarmMatchTracker } from './warm';
+import { WarmTracker } from './warm';
 
 export type CommentaryMode = 'moments' | 'all' | 'bank';
 
@@ -63,7 +63,7 @@ export class CommentaryService {
 
   constructor(
     private readonly router: LlmRouter,
-    private readonly warm: WarmMatchTracker,
+    private readonly warm: WarmTracker,
     options: CommentaryServiceOptions = {}
   ) {
     this.queueMax = options.queueMax ?? 8;
@@ -211,9 +211,10 @@ export class CommentaryService {
     const roster = await this.getRosterForMatch(ball);
     const boosted = await this.isDemoBoostActive(ball.matchId);
     const effectiveMode: CommentaryMode = boosted ? 'all' : this.mode;
+    const warm = await this.warm.isWarm(ball.matchId);
     const shouldTryLlm =
       this.isMomentBall(ball, effectiveMode) &&
-      this.warm.isWarm(ball.matchId) &&
+      warm &&
       this.router.hasAvailableProvider('commentary') &&
       this.router.hasBudget('commentary', boosted) &&
       this.pendingQueueSize < this.queueMax;

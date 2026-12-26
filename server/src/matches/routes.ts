@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../auth/middleware';
 import { ClusterFacade, getCluster } from '../cluster/cluster';
-import { WarmMatchTracker } from '../commentary/warm';
+import { WarmTracker } from '../commentary/warm';
 import { AppConfig } from '../config';
 import { ballRowToInput, toBallDto } from '../domain/dto';
 import { computeMatchState } from '../domain/score';
@@ -34,7 +34,7 @@ const MAX_BALL_LIMIT = 2000;
 
 export function createMatchesRouter(
   config: AppConfig,
-  deps: { warmTracker?: WarmMatchTracker; cluster?: ClusterFacade } = {}
+  deps: { warmTracker?: WarmTracker; cluster?: ClusterFacade } = {}
 ): Router {
   const router = Router();
 

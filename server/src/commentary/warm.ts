@@ -1,8 +1,14 @@
 /**
  * Tracks whether a match currently has active viewers so cold matches skip paid LLM calls.
- * A match is warm if >=1 live WebSocket is connected or a read endpoint was hit recently.
+ * Defines the shared WarmTracker contract implemented locally and over Redis via SharedWarmMatchTracker.
  */
-export class WarmMatchTracker {
+export interface WarmTracker {
+  markHttpRead(matchId: string): void;
+  setRoomCount(matchId: string, count: number): void;
+  isWarm(matchId: string): boolean | Promise<boolean>;
+}
+
+export class WarmMatchTracker implements WarmTracker {
   private readonly lastHttpReadMs = new Map<string, number>();
   private readonly wsCounts = new Map<string, number>();
 

@@ -3,12 +3,12 @@
  * Returns stored innings summaries for the current and previous game (or a specific gameNo) and warms the match.
  */
 import { Router } from 'express';
-import { WarmMatchTracker } from '../commentary/warm';
+import { WarmTracker } from '../commentary/warm';
 import { AppError } from '../http/errors';
 import { findMatchById } from '../matches/repo';
 import { getSummariesForMatch } from './repo';
 
-export function createSummaryRouter(deps: { warmTracker?: WarmMatchTracker } = {}): Router {
+export function createSummaryRouter(deps: { warmTracker?: WarmTracker } = {}): Router {
   const router = Router();
 
   router.get('/:id/summaries', async (req, res, next) => {

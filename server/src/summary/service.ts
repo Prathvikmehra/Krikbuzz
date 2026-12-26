@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { ClusterFacade, getCluster } from '../cluster/cluster';
-import { WarmMatchTracker } from '../commentary/warm';
+import { WarmTracker } from '../commentary/warm';
 import { ballRowToInput } from '../domain/dto';
 import { computeMatchState } from '../domain/score';
 import { BallDto } from '../domain/types';
@@ -31,7 +31,7 @@ const SUMMARY_SYSTEM_PROMPT =
 export class SummaryService {
   constructor(
     private readonly router: LlmRouter,
-    private readonly warm: WarmMatchTracker,
+    private readonly warm: WarmTracker,
     private readonly cluster?: ClusterFacade
   ) {}
 
@@ -94,7 +94,7 @@ export class SummaryService {
     });
 
     const canUseLlm =
-      this.warm.isWarm(matchId) &&
+      (await this.warm.isWarm(matchId)) &&
       this.router.hasAvailableProvider('summary') &&
       this.router.hasBudget('summary');
 

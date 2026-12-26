@@ -6,7 +6,7 @@ import http from 'http';
 import { Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { ClusterFacade, getCluster } from '../cluster/cluster';
-import { WarmMatchTracker } from '../commentary/warm';
+import { WarmTracker } from '../commentary/warm';
 import { AppConfig } from '../config';
 import { BallDto } from '../domain/types';
 import { logger } from '../logger';
@@ -64,7 +64,7 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string, body: str
 
 export interface StartHubOptions {
   maxBufferedBytes?: number;
-  warmTracker?: WarmMatchTracker;
+  warmTracker?: WarmTracker;
   cluster?: ClusterFacade;
   reconcileMs?: number;
   reconcileStaleMs?: number;
