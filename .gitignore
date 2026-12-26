@@ -6,3 +6,6 @@ server/public/
 !.env.example
 *.log
 coverage/
+e2e/screenshots/
+e2e/playwright-report/
+e2e/test-results/
