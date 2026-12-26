@@ -9,11 +9,11 @@ import WebSocket from 'ws';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { InMemoryBoostStore } from '../src/commentary/boostRepo';
+import { getCluster } from '../src/cluster/cluster';
 import { CommentaryService } from '../src/commentary/service';
 import { WarmMatchTracker } from '../src/commentary/warm';
 import { AppConfig } from '../src/config';
 import { query } from '../src/db';
-import { ballBus } from '../src/domain/events';
 import { BallDto, BallInput } from '../src/domain/types';
 import { FakeProvider } from '../src/llm/fake';
 import { LlmRouter } from '../src/llm/router';
@@ -112,7 +112,7 @@ describe('commentary & summary integration', () => {
       const onBall = (b: BallDto) => {
         if (b.seq === 1) eventsOrder.push('ball');
       };
-      ballBus.onBall(onBall);
+      const offClusterBall = getCluster().onBall(onBall);
 
       registerOnBallCommitted((dto) => {
         void commentaryService.generateAndStore(dto).then(() => {
@@ -187,7 +187,7 @@ describe('commentary & summary integration', () => {
         commentarySource: 'llm'
       });
 
-      ballBus.offBall(onBall);
+      offClusterBall();
     } finally {
       await hub.close();
       await new Promise<void>((res) => server.close(() => res()));

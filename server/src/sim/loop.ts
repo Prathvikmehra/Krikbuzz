@@ -10,6 +10,7 @@ import { LeaderElector } from './leader';
 
 export interface SimulatorController {
   stop: () => Promise<void>;
+  isLeader: () => boolean;
 }
 
 export function startSimulatorLoop(config: AppConfig): SimulatorController {
@@ -72,6 +73,7 @@ export function startSimulatorLoop(config: AppConfig): SimulatorController {
   }, config.SIM_INTERVAL_MS);
 
   return {
+    isLeader: () => elector.isLeader,
     stop: async () => {
       stopped = true;
       if (timer) {

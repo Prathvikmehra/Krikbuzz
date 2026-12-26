@@ -3,6 +3,7 @@
  * Publishes innings_summary messages on roomBus without ever blocking live delivery or storing unvalidated text.
  */
 import { z } from 'zod';
+import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { WarmMatchTracker } from '../commentary/warm';
 import { ballRowToInput } from '../domain/dto';
 import { computeMatchState } from '../domain/score';
@@ -10,7 +11,6 @@ import { BallDto } from '../domain/types';
 import { LlmRouter } from '../llm/router';
 import { logger } from '../logger';
 import { findMatchById, getBallsForGame } from '../matches/repo';
-import { roomBus } from '../rooms/roomBus';
 import { BallCommitMeta } from '../sim/advance';
 import { battingOrderForGame, getSquad } from '../sim/squads';
 import { computeInningsFacts } from './facts';
@@ -31,7 +31,8 @@ const SUMMARY_SYSTEM_PROMPT =
 export class SummaryService {
   constructor(
     private readonly router: LlmRouter,
-    private readonly warm: WarmMatchTracker
+    private readonly warm: WarmMatchTracker,
+    private readonly cluster?: ClusterFacade
   ) {}
 
   onBallCommitted(ball: BallDto, meta?: BallCommitMeta): void {
@@ -82,7 +83,7 @@ export class SummaryService {
       return null;
     }
 
-    roomBus.publishRoom(matchId, {
+    (this.cluster ?? getCluster()).publishRoom(matchId, {
       type: 'innings_summary',
       matchId,
       gameNo,
@@ -157,7 +158,7 @@ export class SummaryService {
         highlights: [candidate.highlights[0], candidate.highlights[1], candidate.highlights[2]]
       });
       if (upgraded) {
-        roomBus.publishRoom(matchId, {
+        (this.cluster ?? getCluster()).publishRoom(matchId, {
           type: 'innings_summary',
           matchId,
           gameNo,

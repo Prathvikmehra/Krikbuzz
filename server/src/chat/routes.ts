@@ -4,6 +4,7 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
+import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { requireAuth } from '../auth/middleware';
 import { AppConfig } from '../config';
 import { AppError } from '../http/errors';
@@ -13,7 +14,6 @@ import { findMatchById } from '../matches/repo';
 import { stripControlAndZeroWidth } from '../moderation/normalize';
 import { ModerationService } from '../moderation/service';
 import { InMemorySlidingWindowLimiter, SlidingWindowLimiter } from '../ratelimit/slidingWindow';
-import { roomBus } from '../rooms/roomBus';
 import {
   getChatMessagesSince,
   getLatestChatId,
@@ -25,6 +25,7 @@ export interface ChatRouterDeps {
   moderation?: ModerationService;
   attemptLimiter?: SlidingWindowLimiter;
   messageLimiter?: SlidingWindowLimiter;
+  cluster?: ClusterFacade;
 }
 
 const rawChatBodySchema = z.object({
@@ -131,7 +132,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
         throw err;
       }
 
-      roomBus.publishRoom(matchId, {
+      (deps.cluster ?? getCluster()).publishRoom(matchId, {
         type: 'chat',
         ...stored
       });

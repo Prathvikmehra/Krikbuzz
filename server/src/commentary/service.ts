@@ -2,11 +2,11 @@
  * Three-tier post-commit ball commentary pipeline: live LLM moments -> AI phrasebook ('bank') -> deterministic template.
  * Enforces an 8-line repetition guard, warm/budget/hourly moment gating, and never blocks advanceMatch.
  */
+import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { query } from '../db';
 import { BallDto, CommentarySource } from '../domain/types';
 import { LlmRouter } from '../llm/router';
 import { logger } from '../logger';
-import { roomBus } from '../rooms/roomBus';
 import { getSquad } from '../sim/squads';
 import { bankCommentary, CommentaryBankFile } from './bank';
 import { BoostStore } from './boostRepo';
@@ -33,6 +33,7 @@ export interface CommentaryServiceOptions {
   mode?: CommentaryMode;
   bankOverride?: CommentaryBankFile | null;
   boostStore?: BoostStore;
+  cluster?: ClusterFacade;
 }
 
 export function firstThreeWordsKey(line: string): string {
@@ -51,6 +52,7 @@ export class CommentaryService {
   private readonly mode: CommentaryMode;
   private readonly bankOverride?: CommentaryBankFile | null;
   private readonly boostStore?: BoostStore;
+  private readonly cluster?: ClusterFacade;
   private activeLlm = 0;
   private queuedLlm = 0;
   private readonly waiting: Array<() => void> = [];
@@ -69,6 +71,7 @@ export class CommentaryService {
     this.mode = options.mode ?? 'moments';
     this.bankOverride = options.bankOverride;
     this.boostStore = options.boostStore;
+    this.cluster = options.cluster;
   }
 
   onBallCommitted(ball: BallDto): void {
@@ -310,7 +313,7 @@ export class CommentaryService {
     const published = updateRes.rowCount === 1;
     if (published) {
       this.rememberLine(ball.matchId, text);
-      roomBus.publishRoom(ball.matchId, {
+      (this.cluster ?? getCluster()).publishRoom(ball.matchId, {
         type: 'commentary',
         matchId: ball.matchId,
         ballSeq: ball.seq,

@@ -7,9 +7,9 @@ import { AddressInfo } from 'net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { createApp } from '../src/app';
+import { getCluster } from '../src/cluster/cluster';
 import { AppConfig } from '../src/config';
 import { query } from '../src/db';
-import { ballBus } from '../src/domain/events';
 import { BallDto, BallInput } from '../src/domain/types';
 import { advanceMatch, insertBallForMatch } from '../src/sim/advance';
 import { startHub, WsHubController } from '../src/ws/hub';
@@ -294,7 +294,7 @@ describe('ws/hub integration', () => {
       for (let batch = 0; batch < 100 && hub.connectionCount() === 2; batch++) {
         for (let k = 0; k < 25; k++) {
           lastSeqSent += 1;
-          ballBus.emitBall({ ...fakeDto, seq: lastSeqSent });
+          getCluster().publishBall({ ...fakeDto, seq: lastSeqSent });
         }
         await new Promise((r) => setTimeout(r, 5));
       }
@@ -302,7 +302,7 @@ describe('ws/hub integration', () => {
       // Resume client socket so it observes the server-initiated termination, then verify healthy still gets balls.
       slow.ws.resume();
       const finalSeq = lastSeqSent + 1;
-      ballBus.emitBall({ ...fakeDto, seq: finalSeq });
+      getCluster().publishBall({ ...fakeDto, seq: finalSeq });
 
       await healthy.waitFor((msgs) => msgs.some((m) => m.type === 'ball' && m.seq === finalSeq));
       await new Promise((r) => setTimeout(r, 50));

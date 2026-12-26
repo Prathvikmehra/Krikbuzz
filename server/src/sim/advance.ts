@@ -2,10 +2,10 @@
  * Advances a simulated match by one ball inside a single row-locked transaction.
  * Also scores completed/ended overs atomically, invalidates leaderboard cache, and publishes post-commit events.
  */
+import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { withTx } from '../db';
 import { inningsStatus, isLegal, totalRuns } from '../domain/ball';
 import { ballRowToInput, toBallDto } from '../domain/dto';
-import { ballBus } from '../domain/events';
 import { computeMatchState } from '../domain/score';
 import { BallDto, BallInput, BallRow, MatchRow } from '../domain/types';
 import { AppError } from '../http/errors';
@@ -16,7 +16,6 @@ import {
   ScoredOverSummary,
   scoreOverPredictionsInTx
 } from '../predictions/repo';
-import { roomBus } from '../rooms/roomBus';
 import { generateBall } from './generator';
 import { battingOrderForGame } from './squads';
 
@@ -43,7 +42,8 @@ type BallPicker = (ctx: {
 async function commitBallAndScore(
   matchId: string,
   retainGames: number,
-  pickBall: BallPicker
+  pickBall: BallPicker,
+  cluster: ClusterFacade = getCluster()
 ): Promise<BallDto> {
   const { dto, scoredOver, inningsEnded, gameComplete } = await withTx(async (client) => {
     const matchRes = await client.query<MatchRow>(
@@ -188,7 +188,7 @@ async function commitBallAndScore(
   });
 
   // Emit and publish only AFTER the database transaction has safely committed.
-  ballBus.emitBall(dto);
+  cluster.publishBall(dto);
 
   // Fire-and-forget post-commit hook for commentary and innings summaries (must never delay/block the feed).
   if (registeredOnBallCommitted) {
@@ -201,14 +201,14 @@ async function commitBallAndScore(
 
   if (scoredOver) {
     invalidateLeaderboardCache(matchId);
-    roomBus.publishRoom(matchId, {
+    cluster.publishRoom(matchId, {
       type: 'over_scored',
       ...scoredOver
     });
 
     try {
       const board = await getLeaderboardData(matchId, 10);
-      roomBus.publishRoom(matchId, {
+      cluster.publishRoom(matchId, {
         type: 'leaderboard',
         matchId,
         top: board.leaderboard,
@@ -225,10 +225,15 @@ async function commitBallAndScore(
 export async function advanceMatch(
   matchId: string,
   retainGames = 5,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  cluster: ClusterFacade = getCluster()
 ): Promise<BallDto> {
-  return commitBallAndScore(matchId, retainGames, ({ ballInputs, oversLimit, battingFirst, battingSecond }) =>
-    generateBall(ballInputs, { oversLimit, battingFirst, battingSecond }, rng)
+  return commitBallAndScore(
+    matchId,
+    retainGames,
+    ({ ballInputs, oversLimit, battingFirst, battingSecond }) =>
+      generateBall(ballInputs, { oversLimit, battingFirst, battingSecond }, rng),
+    cluster
   );
 }
 
@@ -236,7 +241,8 @@ export async function advanceMatch(
 export async function insertBallForMatch(
   matchId: string,
   ball: BallInput,
-  retainGames = 5
+  retainGames = 5,
+  cluster: ClusterFacade = getCluster()
 ): Promise<BallDto> {
-  return commitBallAndScore(matchId, retainGames, () => ball);
+  return commitBallAndScore(matchId, retainGames, () => ball, cluster);
 }

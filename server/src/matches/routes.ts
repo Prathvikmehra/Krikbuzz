@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../auth/middleware';
+import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { WarmMatchTracker } from '../commentary/warm';
 import { AppConfig } from '../config';
 import { ballRowToInput, toBallDto } from '../domain/dto';
@@ -33,7 +34,7 @@ const MAX_BALL_LIMIT = 2000;
 
 export function createMatchesRouter(
   config: AppConfig,
-  deps: { warmTracker?: WarmMatchTracker } = {}
+  deps: { warmTracker?: WarmMatchTracker; cluster?: ClusterFacade } = {}
 ): Router {
   const router = Router();
 
@@ -189,7 +190,12 @@ export function createMatchesRouter(
 
         switch (body.action) {
           case 'tick': {
-            const dto = await advanceMatch(matchId, config.RETAIN_GAMES);
+            const dto = await advanceMatch(
+              matchId,
+              config.RETAIN_GAMES,
+              Math.random,
+              deps.cluster ?? getCluster()
+            );
             latestSeq = dto.seq;
             break;
           }
