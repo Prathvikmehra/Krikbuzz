@@ -22,6 +22,8 @@ async function setThemeAndReload(page: Page, theme: 'dark' | 'light') {
 
 async function saveShot(page: Page, name: string) {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(40);
   const target = path.join(SCREENSHOT_DIR, name);
   await page.screenshot({ path: target, fullPage: true });
   console.log(`SCREENSHOT: ${target}`);
