@@ -13,6 +13,8 @@
     "llmcheck": "npm --prefix server run llmcheck",
     "modcheck": "npm --prefix server run modcheck --",
     "commentcheck": "npm --prefix server run commentcheck",
-    "askcheck": "npm --prefix server run askcheck --"
+    "askcheck": "npm --prefix server run askcheck --",
+    "bank:generate": "npm --prefix server run bank:generate",
+    "bank:review": "npm --prefix server run bank:review"
   }
 }

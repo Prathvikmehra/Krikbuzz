@@ -1,17 +1,20 @@
 /**
- * Post-commit ball commentary pipeline: gates on warm match/budget/queue, validates LLM output, and persists idempotently.
- * Always falls back to deterministic template commentary so the live ball feed is never blocked or left blank.
+ * Three-tier post-commit ball commentary pipeline: live LLM moments -> AI phrasebook ('bank') -> deterministic template.
+ * Enforces an 8-line repetition guard, warm/budget/hourly moment gating, and never blocks advanceMatch.
  */
 import { query } from '../db';
-import { BallDto } from '../domain/types';
+import { BallDto, CommentarySource } from '../domain/types';
 import { LlmRouter } from '../llm/router';
 import { logger } from '../logger';
 import { roomBus } from '../rooms/roomBus';
 import { getSquad } from '../sim/squads';
+import { bankCommentary, CommentaryBankFile } from './bank';
 import { buildCommentaryPrompt } from './prompt';
 import { templateCommentary } from './template';
 import { validateCommentary } from './validate';
 import { WarmMatchTracker } from './warm';
+
+export type CommentaryMode = 'moments' | 'all' | 'bank';
 
 const SIMULATED_MATCH_ROSTER = (() => {
   const names: string[] = [];
@@ -26,15 +29,31 @@ const SIMULATED_MATCH_ROSTER = (() => {
 export interface CommentaryServiceOptions {
   queueMax?: number;
   concurrency?: number;
+  mode?: CommentaryMode;
+  bankOverride?: CommentaryBankFile | null;
+}
+
+export function firstThreeWordsKey(line: string): string {
+  const words = line
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.slice(0, 3).join(' ');
 }
 
 export class CommentaryService {
   private readonly queueMax: number;
   private readonly concurrency: number;
+  private readonly mode: CommentaryMode;
+  private readonly bankOverride?: CommentaryBankFile | null;
   private activeLlm = 0;
   private queuedLlm = 0;
   private readonly waiting: Array<() => void> = [];
   private readonly matchRosterCache = new Map<string, string[]>();
+  private readonly recentLinesByMatch = new Map<string, string[]>();
+  private readonly recentBankIdxByMatch = new Map<string, number[]>();
   private lastWarnAt = new Map<string, number>();
 
   constructor(
@@ -44,9 +63,10 @@ export class CommentaryService {
   ) {
     this.queueMax = options.queueMax ?? 8;
     this.concurrency = Math.max(1, options.concurrency ?? 2);
+    this.mode = options.mode ?? 'moments';
+    this.bankOverride = options.bankOverride;
   }
 
-  // Fire-and-forget entry called right after advanceMatch commits a ball.
   onBallCommitted(ball: BallDto): void {
     void this.generateAndStore(ball).catch((err) => {
       logger.warn({ err, matchId: ball.matchId, seq: ball.seq }, 'Commentary task failed');
@@ -55,6 +75,58 @@ export class CommentaryService {
 
   get pendingQueueSize(): number {
     return this.activeLlm + this.queuedLlm;
+  }
+
+  isMomentBall(ball: BallDto): boolean {
+    if (this.mode === 'bank') return false;
+    if (this.mode === 'all') return true;
+
+    // 'moments' default: wickets and sixes always qualify; fours and noballs only with >=50% hourly headroom.
+    if (ball.wicket || ball.runsBat === 6) {
+      return true;
+    }
+    if (ball.runsBat === 4 || ball.extraType === 'noball') {
+      return this.router.getHourlyRemainingRatio('commentary') >= 0.5;
+    }
+    return false;
+  }
+
+  private isRepeatedOpening(matchId: string, candidate: string): boolean {
+    const key = firstThreeWordsKey(candidate);
+    if (!key) return false;
+    const recent = this.recentLinesByMatch.get(matchId) ?? [];
+    return recent.some((line) => firstThreeWordsKey(line) === key);
+  }
+
+  private rememberLine(matchId: string, line: string): void {
+    const recent = this.recentLinesByMatch.get(matchId) ?? [];
+    recent.push(line);
+    if (recent.length > 8) {
+      recent.shift();
+    }
+    this.recentLinesByMatch.set(matchId, recent);
+  }
+
+  private rememberBankIndex(matchId: string, index: number): void {
+    const recent = this.recentBankIdxByMatch.get(matchId) ?? [];
+    recent.push(index);
+    if (recent.length > 8) {
+      recent.shift();
+    }
+    this.recentBankIdxByMatch.set(matchId, recent);
+  }
+
+  private pickBankOrTemplate(
+    ball: BallDto,
+    roster: readonly string[]
+  ): { text: string; source: CommentarySource } {
+    const recentIndices = this.recentBankIdxByMatch.get(ball.matchId) ?? [];
+    const bankHit = bankCommentary(ball, roster, recentIndices, this.bankOverride);
+    if (bankHit) {
+      this.rememberBankIndex(ball.matchId, bankHit.index);
+      return { text: bankHit.text, source: 'bank' };
+    }
+    return { text: templateCommentary(ball, roster), source: 'template' };
   }
 
   private async getRosterForMatch(ball: BallDto): Promise<readonly string[]> {
@@ -118,20 +190,22 @@ export class CommentaryService {
 
   async generateAndStore(
     ball: BallDto
-  ): Promise<{ text: string; source: 'template' | 'llm'; published: boolean }> {
+  ): Promise<{ text: string; source: CommentarySource; published: boolean }> {
     const roster = await this.getRosterForMatch(ball);
     const shouldTryLlm =
+      this.isMomentBall(ball) &&
       this.warm.isWarm(ball.matchId) &&
       this.router.hasAvailableProvider('commentary') &&
       this.router.hasBudget('commentary') &&
       this.pendingQueueSize < this.queueMax;
 
     let text: string;
-    let source: 'template' | 'llm';
+    let source: CommentarySource;
 
     if (!shouldTryLlm) {
-      text = templateCommentary(ball, roster);
-      source = 'template';
+      const picked = this.pickBankOrTemplate(ball, roster);
+      text = picked.text;
+      source = picked.source;
     } else {
       this.queuedLlm += 1;
       let llmCandidate: string | null = null;
@@ -144,7 +218,7 @@ export class CommentaryService {
             this.logThrottledWarn(
               `commentary:${res.reason}`,
               { reason: res.reason, matchId: ball.matchId },
-              'Commentary LLM unavailable; falling back to template'
+              'Commentary LLM unavailable; falling back to phrasebook'
             );
             return null;
           }
@@ -155,6 +229,14 @@ export class CommentaryService {
             logger.debug(
               { reason: verdict.reason, excerpt: trimmed.slice(0, 60), seq: ball.seq },
               'Commentary LLM output failed validation'
+            );
+            return null;
+          }
+          if (this.isRepeatedOpening(ball.matchId, trimmed)) {
+            this.router.recordValidationFailure('commentary');
+            logger.debug(
+              { reason: 'repetition', excerpt: trimmed.slice(0, 60), seq: ball.seq },
+              'Commentary LLM output repeated recent opening; falling back to phrasebook'
             );
             return null;
           }
@@ -170,8 +252,9 @@ export class CommentaryService {
         text = llmCandidate;
         source = 'llm';
       } else {
-        text = templateCommentary(ball, roster);
-        source = 'template';
+        const picked = this.pickBankOrTemplate(ball, roster);
+        text = picked.text;
+        source = picked.source;
       }
     }
 
@@ -185,6 +268,7 @@ export class CommentaryService {
 
     const published = updateRes.rowCount === 1;
     if (published) {
+      this.rememberLine(ball.matchId, text);
       roomBus.publishRoom(ball.matchId, {
         type: 'commentary',
         matchId: ball.matchId,

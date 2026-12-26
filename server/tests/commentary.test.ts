@@ -1,8 +1,16 @@
 /**
- * Pure unit tests for commentary templates, commentary output validator, and warm-match tracking.
- * Covers every cricket outcome, seq variant rotation, number/name/claim/URL/wicket rejection, and warm expiry.
+ * Pure unit tests for Commentary v2: categories, templates, phrasebook validator, repetition guard, and committed bank.
+ * Loads bank.generated.json and asserts every committed line across all 19 categories passes validateBankLine.
  */
 import { describe, expect, it } from 'vitest';
+import {
+  BANK_CATEGORIES,
+  bankCommentary,
+  loadCommentaryBank
+} from '../src/commentary/bank';
+import { validateBankLine } from '../src/commentary/bankValidate';
+import { ballToBankCategory } from '../src/commentary/categories';
+import { firstThreeWordsKey } from '../src/commentary/service';
 import { templateCommentary } from '../src/commentary/template';
 import { validateCommentary } from '../src/commentary/validate';
 import { WarmMatchTracker } from '../src/commentary/warm';
@@ -95,6 +103,116 @@ describe('commentary/templateCommentary', () => {
         variants.add(line);
       }
       expect(variants.size).toBe(3);
+    }
+  });
+});
+
+describe('commentary/categories & bankValidate & repetition', () => {
+  it('maps every ball outcome to the expected bank category', () => {
+    expect(ballToBankCategory(makeBall({ runsBat: 0 }))).toBe('dot');
+    expect(ballToBankCategory(makeBall({ runsBat: 1 }))).toBe('single');
+    expect(ballToBankCategory(makeBall({ runsBat: 2 }))).toBe('two');
+    expect(ballToBankCategory(makeBall({ runsBat: 3 }))).toBe('three');
+    expect(ballToBankCategory(makeBall({ runsBat: 4 }))).toBe('four');
+    expect(ballToBankCategory(makeBall({ runsBat: 6 }))).toBe('six');
+    expect(ballToBankCategory(makeBall({ runsBat: 5 }))).toBeNull();
+    expect(ballToBankCategory(makeBall({ extraType: 'wide', extraRuns: 1 }))).toBe('wide');
+    expect(ballToBankCategory(makeBall({ extraType: 'wide', extraRuns: 2 }))).toBe('wide_runs');
+    expect(ballToBankCategory(makeBall({ extraType: 'noball', extraRuns: 1 }))).toBe('noball');
+    expect(ballToBankCategory(makeBall({ extraType: 'noball', runsBat: 4, extraRuns: 1 }))).toBe(
+      'noball_runs'
+    );
+    expect(ballToBankCategory(makeBall({ extraType: 'bye', extraRuns: 2 }))).toBe('bye');
+    expect(ballToBankCategory(makeBall({ extraType: 'legbye', extraRuns: 1 }))).toBe('legbye');
+    expect(ballToBankCategory(makeBall({ wicket: true, wicketKind: 'bowled' }))).toBe(
+      'wicket_bowled'
+    );
+    expect(ballToBankCategory(makeBall({ wicket: true, wicketKind: 'caught' }))).toBe(
+      'wicket_caught'
+    );
+    expect(ballToBankCategory(makeBall({ wicket: true, wicketKind: 'lbw' }))).toBe('wicket_lbw');
+    expect(ballToBankCategory(makeBall({ wicket: true, wicketKind: 'runout' }))).toBe(
+      'wicket_runout'
+    );
+    expect(ballToBankCategory(makeBall({ wicket: true, wicketKind: 'stumped' }))).toBe(
+      'wicket_stumped'
+    );
+    expect(
+      ballToBankCategory(makeBall({ extraType: 'noball', wicket: true, wicketKind: 'runout' }))
+    ).toBe('wicket_runout_noball');
+    expect(
+      ballToBankCategory(makeBall({ extraType: 'wide', wicket: true, wicketKind: 'stumped' }))
+    ).toBe('wicket_stumped_wide');
+  });
+
+  it('enforces validateBankLine rules strictly across placeholders, numbers, capitals, and deny list', () => {
+    expect(
+      validateBankLine('{batter} punches a crisp four past point off {bowler} on {over}.', 'four')
+    ).toEqual({ ok: true });
+    expect(
+      validateBankLine('Timber! {bowler} bowls {out} right through the gate!', 'wicket_bowled')
+    ).toEqual({ ok: true });
+
+    // Disallowed {out} on non-wicket, missing actor, bad braces, digits, disallowed number word
+    expect(validateBankLine('{out} watches {bowler} bowl a tight line.', 'dot').ok).toBe(false);
+    expect(validateBankLine('Tight line delivered cleanly at {over} right now.', 'dot').ok).toBe(
+      false
+    );
+    expect(validateBankLine('{batter} hits 4 off {bowler} cleanly.', 'four').ok).toBe(false);
+    expect(validateBankLine('{batter} takes four off {bowler} cleanly.', 'single').ok).toBe(false);
+    expect(validateBankLine('{batter} drives {bowler} like Kohli on {over}.', 'four').ok).toBe(
+      false
+    );
+    expect(validateBankLine('{batter} drives {bowler} through Mumbai.', 'four').ok).toBe(false);
+    expect(validateBankLine('{batter} brings up a fifty off {bowler}.', 'four').ok).toBe(false);
+    expect(validateBankLine('{batter} hits {foo} cleanly off {bowler}.', 'four').ok).toBe(false);
+    expect(
+      validateBankLine('{batter} goes for a clean swing off {bowler} today.', 'wicket_caught').ok
+    ).toBe(false);
+  });
+
+  it('picks non-repeating bank variants and fills placeholders without leaking braces', () => {
+    const fakeBank = {
+      version: 1,
+      generatedAt: '2026-12-26T00:00:00Z',
+      model: 'test',
+      categories: {
+        dot: Array.from({ length: 12 }, (_, i) => {
+          const letters = 'abcdefghijkl'[i];
+          return `Tight spell variant ${letters} from {bowler} keeps {batter} quiet on {over}.`;
+        })
+      }
+    };
+
+    const pickedIndices: number[] = [];
+    for (let seq = 1; seq <= 8; seq++) {
+      const hit = bankCommentary(makeBall({ seq, runsBat: 0 }), ROSTER, pickedIndices, fakeBank);
+      expect(hit).not.toBeNull();
+      expect(pickedIndices).not.toContain(hit!.index);
+      expect(hit!.text).not.toMatch(/[{}]/);
+      expect(hit!.text).toContain('Aarav Patel');
+      pickedIndices.push(hit!.index);
+    }
+
+    expect(firstThreeWordsKey('Thread the covers! Aarav drives.')).toBe('thread the covers');
+  });
+
+  it('validates every line of the committed bank.generated.json across all 19 categories', () => {
+    const bank = loadCommentaryBank(true);
+    expect(bank).not.toBeNull();
+
+    for (const cat of BANK_CATEGORIES) {
+      const lines = bank!.categories[cat];
+      expect(Array.isArray(lines), `Missing category ${cat}`).toBe(true);
+      expect(lines!.length, `Category ${cat} below 12 lines`).toBeGreaterThanOrEqual(12);
+
+      const seen = new Set<string>();
+      for (const line of lines!) {
+        expect(validateBankLine(line, cat), `${cat}: ${line}`).toEqual({ ok: true });
+        const key = line.toLowerCase();
+        expect(seen.has(key), `Duplicate in ${cat}: ${line}`).toBe(false);
+        seen.add(key);
+      }
     }
   });
 });

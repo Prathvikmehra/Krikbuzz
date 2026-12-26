@@ -1,14 +1,15 @@
 /**
- * Real-provider diagnostic script testing commentary generation and validation across 12 cricket ball cases.
- * Usage: npm run commentcheck (loads server/.env, prints line, source, latency, and validator verdict).
+ * Real-provider diagnostic script verifying 3-tier Commentary v2 (live LLM moments -> bank -> template).
+ * Tests 12 crafted balls using COMMENTARY_MODE (default: moments) and reports tier, latency, and validation.
  */
 import path from 'path';
 import dotenv from 'dotenv';
+import { bankCommentary, loadCommentaryBank } from '../src/commentary/bank';
 import { buildCommentaryPrompt } from '../src/commentary/prompt';
 import { templateCommentary } from '../src/commentary/template';
 import { validateCommentary } from '../src/commentary/validate';
 import { loadConfig } from '../src/config';
-import { BallDto } from '../src/domain/types';
+import { BallDto, CommentarySource } from '../src/domain/types';
 import { createLlmRouterFromConfig } from '../src/llm/router';
 import { getSquad } from '../src/sim/squads';
 
@@ -93,54 +94,73 @@ const SAMPLE_BALLS: Array<{ label: string; ball: BallDto }> = [
   }
 ];
 
+function isMoment(ball: BallDto, mode: string, hourlyRemainingRatio: number): boolean {
+  if (mode === 'bank') return false;
+  if (mode === 'all') return true;
+  if (ball.wicket || ball.runsBat === 6) return true;
+  if (ball.runsBat === 4 || ball.extraType === 'noball') return hourlyRemainingRatio >= 0.5;
+  return false;
+}
+
 async function main(): Promise<void> {
   const config = loadConfig();
   const router = createLlmRouterFromConfig(config);
+  const bank = loadCommentaryBank(true);
 
-  let llmCount = 0;
-  let templateCount = 0;
+  const counts: Record<CommentarySource, number> = { llm: 0, bank: 0, template: 0 };
 
   for (const item of SAMPLE_BALLS) {
     const start = Date.now();
-    const res = router.hasAvailableProvider('commentary')
-      ? await router.complete('commentary', buildCommentaryPrompt(item.ball))
-      : ({ ok: false, reason: 'no_key', errors: [] } as const);
-    const ms = Date.now() - start;
+    const shouldCallLlm =
+      isMoment(item.ball, config.COMMENTARY_MODE, router.getHourlyRemainingRatio('commentary')) &&
+      router.hasAvailableProvider('commentary') &&
+      router.hasBudget('commentary');
 
-    let finalLine: string;
-    let source: 'llm' | 'template';
-    let verdictStr: string;
+    let finalLine = '';
+    let source: CommentarySource = 'template';
+    let detail = '';
 
-    if (res.ok) {
-      const candidate = res.text.trim();
-      const verdict = validateCommentary(candidate, item.ball, ROSTER);
-      if (verdict.ok) {
-        finalLine = candidate;
-        source = 'llm';
-        verdictStr = `VALID (${res.provider})`;
-        llmCount += 1;
+    if (shouldCallLlm) {
+      const res = await router.complete('commentary', buildCommentaryPrompt(item.ball));
+      if (res.ok) {
+        const candidate = res.text.trim();
+        const verdict = validateCommentary(candidate, item.ball, ROSTER);
+        if (verdict.ok) {
+          finalLine = candidate;
+          source = 'llm';
+          detail = `LIVE VALID (${res.lane})`;
+        } else {
+          detail = `LIVE REJECTED(${verdict.reason}) -> `;
+        }
+      } else {
+        detail = `LIVE FAIL(${res.reason}) -> `;
+      }
+    }
+
+    if (!finalLine) {
+      const bankHit = bankCommentary(item.ball, ROSTER, [], bank);
+      if (bankHit) {
+        finalLine = bankHit.text;
+        source = 'bank';
+        detail += `BANK(${bankHit.category}#${bankHit.index})`;
       } else {
         finalLine = templateCommentary(item.ball, ROSTER);
         source = 'template';
-        verdictStr = `REJECTED(${verdict.reason}) -> template [raw="${candidate.slice(0, 60)}"]`;
-        templateCount += 1;
+        detail += 'TEMPLATE';
       }
-    } else {
-      finalLine = templateCommentary(item.ball, ROSTER);
-      source = 'template';
-      verdictStr = `LLM_FAIL(${res.reason}) -> template`;
-      templateCount += 1;
     }
 
+    counts[source] += 1;
+    const ms = Date.now() - start;
     console.log(
-      `[${item.label.padEnd(16)}] src=${source.padEnd(8)} ${String(ms).padStart(4)}ms | ${verdictStr}\n  "${finalLine}"`
+      `[${item.label.padEnd(16)}] tier=${source.padEnd(8)} ${String(ms).padStart(4)}ms | ${detail}\n  "${finalLine}"`
     );
   }
 
-  console.log(`\nSummary: llm=${llmCount}, template=${templateCount}`);
+  console.log(`\nSummary (${config.COMMENTARY_MODE}): llm=${counts.llm}, bank=${counts.bank}, template=${counts.template}`);
 }
 
 main().catch((err) => {
   console.error(err);
-  process.exit(1);
+  process.exitCode = 1;
 });

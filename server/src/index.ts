@@ -27,7 +27,8 @@ async function main(): Promise<void> {
   const warmTracker = new WarmMatchTracker(config.COMMENTARY_WARM_SECONDS);
   const commentaryService = new CommentaryService(llmRouter, warmTracker, {
     queueMax: config.COMMENTARY_QUEUE_MAX,
-    concurrency: config.COMMENTARY_CONCURRENCY
+    concurrency: config.COMMENTARY_CONCURRENCY,
+    mode: config.COMMENTARY_MODE
   });
   const summaryService = new SummaryService(llmRouter, warmTracker);
 
