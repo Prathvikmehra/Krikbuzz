@@ -62,7 +62,7 @@ export function LeaderboardTab({ matchId, liveLeaderboard }: LeaderboardTabProps
 
   return (
     <section className="card" aria-label="Match leaderboard">
-      <div className="table-wrap">
+      <div className="table-wrap" tabIndex={0} role="region" aria-label="Leaderboard table">
         <table>
           <caption className="board-caption">Top predictors (cumulative across games)</caption>
           <thead>

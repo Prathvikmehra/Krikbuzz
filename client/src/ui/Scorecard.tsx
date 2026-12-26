@@ -35,7 +35,7 @@ function InningsTable({
         </span>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap" tabIndex={0} role="region" aria-label={`${teamName} batting scorecard`}>
         <table>
           <thead>
             <tr>
@@ -80,7 +80,13 @@ function InningsTable({
         </p>
       ) : null}
 
-      <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
+      <div
+        className="table-wrap"
+        style={{ marginTop: '0.75rem' }}
+        tabIndex={0}
+        role="region"
+        aria-label={`${teamName} bowling figures`}
+      >
         <table>
           <thead>
             <tr>

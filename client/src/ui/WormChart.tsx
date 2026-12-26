@@ -242,7 +242,13 @@ export function WormChart({
 
       <details className="worm-table-details">
         <summary>Show data table</summary>
-        <div className="table-wrap" style={{ marginTop: '0.5rem' }}>
+        <div
+          className="table-wrap"
+          style={{ marginTop: '0.5rem' }}
+          tabIndex={0}
+          role="region"
+          aria-label="Run rate over comparison table"
+        >
           <table>
             <thead>
               <tr>
