@@ -53,7 +53,10 @@ Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authen
 | `GROQ_RPM` / `GROQ_20B_RPD` | No | `8` / `85` | Safety-margined RPM/RPD for `groq-20b` (real: 10 RPM, 100 RPD) |
 | `GROQ_120B_RPM` / `GROQ_120B_RPD` | No | `8` / `85` | Safety-margined RPM/RPD for `groq-120b` (real: 10 RPM, 100 RPD) |
 | `GEMINI_RPM` / `GEMINI_RPD` | No | `12` / `440` | Safety-margined RPM/RPD for `gemini-lite` (real: 15 RPM, 500 RPD) |
-| `INSTANCE_COUNT` | No | `1` | Divides per-instance RPM buckets cleanly across nodes |
+| `INSTANCE_COUNT` | No | `1` | Divides per-instance RPM and `ASK_LLM_DAILY_MAX` quotas cleanly across nodes |
+| `REDIS_URL` | No | — | Optional Redis URL (`redis://` or `rediss://`) enabling multi-instance pub/sub, shared warm markers, and shared rate limiters |
+| `INSTANCE_ID` | No | `RENDER_INSTANCE_ID` / UUID | Identifier returned in `X-Instance-Id`, WebSocket `hello`, and `/api/status` |
+| `CLUSTER_RECONCILE_MS` | No | `5000` | Interval (ms) checking Postgres for missed tail balls across cluster instances |
 | `LLM_ENABLED` | No | `true` | Master kill switch (`false` skips all LLM calls cleanly; `.env.example` sets `false` for local dev) |
 | `LLM_ORDER_MODERATION` | No | `gemini-lite,groq-120b,groq-20b` | Lane preference order for chat moderation (`high` priority) |
 | `LLM_ORDER_COMMENTARY` | No | `gemini-lite,groq-20b` | Lane preference order for live ball commentary (`low` priority) |
@@ -129,7 +132,7 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | Method & Path | Auth | Request / Query | Example Response |
 | --- | --- | --- | --- |
 | `GET /api/health` | Public | — | `200 { "status": "ok" }` |
-| `GET /api/status` | Public | — | `200 { "status": "ok", "llm": { "enabled": true, "lanes": [...], "purposes": [...] }, "boost": { "active": false, "until": null } }` |
+| `GET /api/status` | Public | — | `200 { "status": "ok", "instanceId", "instanceCount", "uptimeSeconds", "redis": "disabled"\|"connected"\|"down", "leader", "wsConnections", "rooms", "llm": { ... }, "boost": { ... } }` |
 | `POST /api/admin/commentary-boost` | Admin | `{ "minutes": 10 }` | `200 { "boost": { "active": true, "until": "..." } }` |
 | `DELETE /api/admin/commentary-boost` | Admin | — | `200 { "boost": { "active": false, "until": null } }` |
 | `POST /api/auth/signup` | Public | `{ "email", "password", "name" }` | `201 { "token": "...", "user": { "id", "email", "name", "role": "fan" } }` |
@@ -180,7 +183,7 @@ Only `type: "ball"` messages contain a `seq` field so clients scanning for `seq`
 
 | type | fields | when |
 | --- | --- | --- |
-| `hello` | `matchId`, `gameNo`, `latestSeq`, `serverTime` | first message after connect |
+| `hello` | `matchId`, `gameNo`, `latestSeq`, `serverTime`, `instanceId` | first message after connect |
 | `ball` | Day 1 `BallDto` + `emittedAt` (server ms epoch) | every ball: replayed and live |
 | `caught_up` | `latestSeq` | after replay is flushed; from now on only live balls |
 | `reset` | `latestSeq` | client sent `since > latestSeq`: client must refetch `/state` |
@@ -211,6 +214,27 @@ BASE_URL=http://localhost:3000 CLIENTS=50 DURATION=60 node scripts/loadtest.mjs 
 ```
 
 Omit `--check-latency` when testing against a remote host whose clock is not synchronized with your machine.
+
+## Running two instances
+
+Set these environment variables across all server instances sharing one PostgreSQL database and one Redis instance:
+
+```bash
+REDIS_URL=redis://<host>:<port>   # or rediss:// for TLS
+INSTANCE_COUNT=2
+```
+
+Each instance gets a unique `INSTANCE_ID` (`RENDER_INSTANCE_ID` if present, otherwise a boot UUID), divides its per-minute provider buckets and `ASK_LLM_DAILY_MAX` by `INSTANCE_COUNT`, emits `X-Instance-Id` on every HTTP response, and exposes cluster state at `GET /api/status`:
+
+```bash
+curl -s https://<your-host>/api/status
+```
+
+Verify live multi-instance fan-out, gap healing, cross-node chat, reconnect replay, and HTTP load-balancer distribution:
+
+```bash
+BASE_URL=https://<your-host> CLIENTS=60 DURATION=60 node scripts/cluster-check.mjs
+```
 
 ## Judge access
 

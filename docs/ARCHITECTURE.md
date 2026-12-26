@@ -48,9 +48,40 @@ Vite aliases `@domain` directly to `server/src/domain` (`types.ts`, `ball.ts`, `
 
 ## What breaks first at 100,000 fans
 
-1. **One Node process writing the same bytes to 100k sockets (balls & chat storms)**: a viral wicket causes a chat burst with the same `O(N)` fan-out write amplification as ball ticks; we serialize each payload once, disable per-message compression, enforce per-user chat rate limits, batch chat room broadcasts in ~100 ms windows or sample chat in huge rooms, and on Day 4 shard rooms across multiple Node instances via Redis pub/sub.
-2. **Reconnect thundering herd**: after a brief network blip or server restart, thousands of clients reconnect simultaneously; the server absorbs replay bursts from the in-memory `RingBuffer` instead of hitting PostgreSQL, while clients spread reconnects using full-jitter exponential backoff.
-3. **LLM rate limits (Day 4)**: AI commentary generation cannot sit on the critical delivery path or match the fan-out rate; it must be decoupled with queues, strict timeouts, and deterministic template fallbacks so balls still stream even when the LLM throttles.
+1. **One Node process writing the same bytes to 100k sockets (balls & chat storms)**: a viral wicket causes a chat burst with the same `O(N)` fan-out write amplification as ball ticks. Across `N` nodes connected over Redis pub/sub, **Redis carries only 1 tiny ~400-byte envelope per ball (and 1 per chat/room event) to each of the `N` nodes—`O(nodes)` Redis load, not `O(fans)`**. Each node serializes the socket payload once and fans out only to its own local sockets (`perMessageDeflate: false`, per-user chat limits).
+2. **Reconnect thundering herd**: after a brief network blip or server restart, thousands of clients reconnect simultaneously; the server absorbs replay bursts from the per-node in-memory `RingBuffer` instead of hitting PostgreSQL, while clients spread reconnects using full-jitter exponential backoff.
+3. **LLM rate limits**: AI commentary generation runs asynchronously only on the simulator leader and skips cold matches; shared Redis warm markers (`krik:v1:warm:<matchId>`) let leader nodes know when viewers are watching on follower nodes.
+
+## Scaling out with Redis pub/sub: one path into the hub
+
+`ClusterFacade` (`server/src/cluster/cluster.ts`) is the **single path** into the WebSocket hub:
+1. Application code (`advanceMatch`, chat routes, commentary, summaries) calls `cluster.publishBall(dto)` or `cluster.publishRoom(matchId, msg)` after Postgres commit.
+2. `ClusterFacade` delivers to **this node's local handlers immediately** (zero Redis RTT for same-instance fans, and uninterrupted local delivery during Redis outages), and concurrently publishes a versioned JSON envelope `{ v: 1, origin, kind, matchId, payload }` onto Redis channel `krik:v1:events` (when `REDIS_URL` is configured).
+3. Receiving nodes ignore envelopes whose `origin === own instanceId` and pass remote events into the same hub ingestion handler (`onBall` / `onRoom`). The hub does not subscribe to legacy in-process `EventEmitter`s directly.
+
+## Why Postgres heals what Redis can lose (at-most-once delivery)
+
+Redis pub/sub is strictly **at-most-once** and provides no replay or cross-connection ordering guarantees across disconnects or packet drops. PostgreSQL remains the source of truth because every ball row is **committed to `balls` BEFORE publishing**:
+- `MatchHealer` (`server/src/ws/healer.ts`) serializes ingestion per `matchId`.
+- If `seq <= lastSeq`, the duplicate is dropped silently.
+- If `seq > lastSeq + 1`, the healer detects a hole and queries PostgreSQL for `lastSeq + 1 .. seq - 1` (retrying 3 times at 500 ms, falling back to `clearAndRefill`), emitting every ball in exact monotonic order.
+- Every `CLUSTER_RECONCILE_MS` (default `5000`)—and immediately on every Redis subscriber reconnect—each node polls `SELECT id, last_seq FROM matches WHERE status = 'live'` so even a lost **last** ball heals automatically without waiting for the next delivery.
+
+## Cluster failure-behaviour table
+
+| Failure scenario | Behaviour & recovery |
+| --- | --- |
+| **Redis down** | Same-instance WebSocket viewers continue uninterrupted; Redis `publish` (`enableOfflineQueue: false`) fails fast without blocking callers; cross-instance fan-out pauses, limiters fall back per-instance in memory, warm checks fall back locally, and the healer reconciles missed balls automatically on reconnect. |
+| **Pub/sub message lost** | Detected immediately on the next ball (`seq > lastSeq + 1`) or by the `CLUSTER_RECONCILE_MS` reconciler, and healed from committed PostgreSQL rows. |
+| **Duplicate delivery** | Dropped silently at both `MatchHealer` (`seq <= lastSeq`) and per-socket (`seq <= client.lastSent`). |
+| **Simulator leader dies** | PostgreSQL drops the session-scoped `pg_try_advisory_lock(727001)`, a follower acquires it within 5 seconds, and the new leader's ring + tick derive seamlessly from the database. |
+| **Postgres down** | Existing WebSocket connections keep receiving already-ingested ring/replay data, while new simulated balls cannot commit until Postgres returns. |
+| **Instance restart** | Clients reconnect with full-jitter backoff passing `since=<lastSeq>` to **any** healthy instance and receive gap-free replay from that node's `RingBuffer` or Postgres. |
+
+## Who runs what
+
+- **Simulator leader (advisory lock `727001`)**: advances simulated matches, runs over prediction scoring, and runs post-commit ball commentary + innings summary upgrades (keeping `COMMENTARY_LLM_DAILY_MAX` and `SUMMARY_LLM_DAILY_MAX` un-divided).
+- **Every instance**: serves HTTP REST routes and WebSocket rooms, maintains its own in-memory ball `RingBuffer`, invalidates its 1 s leaderboard cache on remote `over_scored` / `leaderboard` events, divides RPM and `ASK_LLM_DAILY_MAX` by `INSTANCE_COUNT`, shares chat/Ask sliding-window limits in Redis via atomic `EVAL` Lua scripts (using `redis.call('TIME')`), and shares warm state via `krik:v1:warm:<matchId>`. Login brute-force rate limiting remains per-instance in memory because failed-login slowdown is low-risk and tolerant of slight multi-node slack.
 
 ## Predictions: locking and scoring
 
