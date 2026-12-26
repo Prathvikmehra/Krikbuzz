@@ -52,20 +52,29 @@ const envSchema = z
       .trim()
       .optional()
       .transform((v) => (v === '' ? undefined : v)),
-    // Groq free-tier compact MoE model (console.groq.com/docs/models).
+    // Real free-tier limits with ~12% safety margin:
+    // - Gemini 3.5 Flash Lite: 15 RPM, 500 RPD -> 12 RPM, 440 RPD
+    // - Groq gpt-oss-20b / gpt-oss-120b (each): 10 RPM, 100 RPD -> 8 RPM, 85 RPD
     GROQ_MODEL: z.string().trim().min(1).default('openai/gpt-oss-20b'),
-    // Gemini Flash-Lite model replacing deprecated gemini-2.5-flash (ai.google.dev/gemini-api/docs/models).
+    GROQ_120B_MODEL: z.string().trim().min(1).default('openai/gpt-oss-120b'),
     GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
-    // Conservative free-tier RPM caps leaving headroom for Day 4 commentary (24 RPM at 2.5s/ball).
-    GROQ_RPM: z.coerce.number().int().min(1).default(25),
-    GEMINI_RPM: z.coerce.number().int().min(1).default(10),
-    LLM_ORDER_MODERATION: z.string().trim().default('gemini,groq'),
-    LLM_ORDER_COMMENTARY: z.string().trim().default('groq,gemini'),
-    LLM_ORDER_ASK: z.string().trim().default('groq,gemini'),
-    LLM_ORDER_SUMMARY: z.string().trim().default('gemini,groq'),
-    COMMENTARY_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(5000),
-    ASK_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(1500),
-    SUMMARY_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(300),
+    GROQ_RPM: z.coerce.number().int().min(1).default(8),
+    GROQ_20B_RPD: z.coerce.number().int().min(0).default(85),
+    GROQ_120B_RPM: z.coerce.number().int().min(1).default(8),
+    GROQ_120B_RPD: z.coerce.number().int().min(0).default(85),
+    GEMINI_RPM: z.coerce.number().int().min(1).default(12),
+    GEMINI_RPD: z.coerce.number().int().min(0).default(440),
+    INSTANCE_COUNT: z.coerce.number().int().min(1).default(1),
+    LLM_ORDER_MODERATION: z.string().trim().default('gemini-lite,groq-120b,groq-20b'),
+    LLM_ORDER_COMMENTARY: z.string().trim().default('gemini-lite,groq-20b'),
+    LLM_ORDER_ASK: z.string().trim().default('groq-120b,gemini-lite,groq-20b'),
+    LLM_ORDER_SUMMARY: z.string().trim().default('groq-20b,gemini-lite'),
+    MODERATION_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(250),
+    COMMENTARY_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(150),
+    COMMENTARY_LLM_HOURLY_MAX: z.coerce.number().int().min(0).default(40),
+    COMMENTARY_MODE: z.enum(['moments', 'all', 'bank']).default('moments'),
+    ASK_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(150),
+    SUMMARY_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(40),
     COMMENTARY_WARM_SECONDS: z.coerce.number().int().min(1).default(120),
     COMMENTARY_QUEUE_MAX: z.coerce.number().int().min(1).default(8),
     COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).default(2)

@@ -4,7 +4,7 @@
  */
 import { query } from '../db';
 import { toBallDto } from '../domain/dto';
-import { BallDto, BallRow } from '../domain/types';
+import { BallDto, BallRow, CommentarySource } from '../domain/types';
 import { logger } from '../logger';
 import { LiveBallMessage } from './protocol';
 import { RingBuffer, RingEntry } from './ring';
@@ -100,7 +100,7 @@ export class MatchHistoryStore {
     matchId: string,
     seq: number,
     commentary: string,
-    commentarySource: 'template' | 'llm'
+    commentarySource: CommentarySource
   ): boolean {
     const ring = this.rings.get(matchId);
     if (!ring) return false;

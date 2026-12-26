@@ -7,6 +7,7 @@ export type WicketKind = 'bowled' | 'caught' | 'lbw' | 'runout' | 'stumped';
 export type InningsStatus = 'in_progress' | 'all_out' | 'overs_done' | 'target_reached';
 export type MatchStatus = 'upcoming' | 'live' | 'completed';
 export type UserRole = 'fan' | 'admin';
+export type CommentarySource = 'template' | 'llm' | 'bank';
 
 export interface BallInput {
   innings: 1 | 2;
@@ -120,7 +121,7 @@ export interface BallDto {
   wicketKind: WicketKind | null;
   playerOut: string | null;
   commentary: string | null;
-  commentarySource: 'template' | 'llm' | null;
+  commentarySource: CommentarySource | null;
   ts: string;
   score: BallScoreSnapshot;
 }
@@ -147,7 +148,7 @@ export interface BallRow {
   inn_wickets: number;
   inn_legal: number;
   commentary: string | null;
-  commentary_source: 'template' | 'llm' | null;
+  commentary_source: CommentarySource | null;
   created_at: Date | string;
 }
 

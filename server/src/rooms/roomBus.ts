@@ -3,6 +3,7 @@
  * Keeps non-ball broadcasts out of the ball ring buffer and ready for Day 4 Redis bridging.
  */
 import { EventEmitter } from 'events';
+import { CommentarySource } from '../domain/types';
 import { Bucket } from '../domain/predictions';
 
 export interface LeaderboardEntry {
@@ -47,7 +48,7 @@ export interface CommentaryRoomMessage {
   matchId: string;
   ballSeq: number;
   text: string;
-  source: 'template' | 'llm';
+  source: CommentarySource;
 }
 
 export interface InningsSummaryRoomMessage {
