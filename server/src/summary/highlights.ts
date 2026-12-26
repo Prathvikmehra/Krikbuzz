@@ -25,27 +25,32 @@ export function templateHeadline(facts: InningsSummaryFacts): string {
   );
 }
 
+const plural = (n: number, s: string, p: string): string => `${n} ${n === 1 ? s : p}`;
+
 export function buildHighlightCandidates(facts: InningsSummaryFacts): HighlightCandidate[] {
   const list: HighlightCandidate[] = [];
 
   if (facts.topScorer) {
     list.push({
       kind: 'top_scorer',
-      text: `Top scorer: ${facts.topScorer.name} made ${facts.topScorer.runs} off ${facts.topScorer.ballsFaced} balls (${facts.topScorer.fours} fours, ${facts.topScorer.sixes} sixes).`
+      text: `Top scorer: ${facts.topScorer.name} made ${facts.topScorer.runs} off ${plural(facts.topScorer.ballsFaced, 'ball', 'balls')} (${plural(facts.topScorer.fours, 'four', 'fours')}, ${plural(facts.topScorer.sixes, 'six', 'sixes')}).`
     });
   }
 
   if (facts.bestBowler) {
     list.push({
       kind: 'best_bowler',
-      text: `Best bowler: ${facts.bestBowler.name} took ${facts.bestBowler.wickets}/${facts.bestBowler.runs} in ${facts.bestBowler.overs} overs.`
+      text:
+        facts.bestBowler.wickets > 0
+          ? `Best bowler: ${facts.bestBowler.name} took ${facts.bestBowler.wickets}/${facts.bestBowler.runs} in ${facts.bestBowler.overs} overs.`
+          : `Most economical: ${facts.bestBowler.name} conceded ${plural(facts.bestBowler.runs, 'run', 'runs')} in ${facts.bestBowler.overs} overs (economy ${facts.bestBowler.economy.toFixed(2)}).`
     });
   }
 
   if (facts.biggestOver && facts.biggestOver.runs > 0) {
     list.push({
       kind: 'biggest_over',
-      text: `Momentum swing in over ${facts.biggestOver.over}, which yielded ${facts.biggestOver.runs} runs.`
+      text: `Momentum swing in over ${facts.biggestOver.over}, which yielded ${plural(facts.biggestOver.runs, 'run', 'runs')}.`
     });
   }
 
@@ -59,7 +64,7 @@ export function buildHighlightCandidates(facts: InningsSummaryFacts): HighlightC
   if (facts.mostEconomicalOver) {
     list.push({
       kind: 'economical_over',
-      text: `Tightest spell came in over ${facts.mostEconomicalOver.over}, costing just ${facts.mostEconomicalOver.runs} runs.`
+      text: `Tightest spell came in over ${facts.mostEconomicalOver.over}, costing just ${plural(facts.mostEconomicalOver.runs, 'run', 'runs')}.`
     });
   }
 
@@ -71,12 +76,12 @@ export function buildHighlightCandidates(facts: InningsSummaryFacts): HighlightC
 
   list.push({
     kind: 'boundaries',
-    text: `Boundary tally: ${facts.boundaries.total} boundaries (${facts.boundaries.fours} fours and ${facts.boundaries.sixes} sixes).`
+    text: `Boundary tally: ${plural(facts.boundaries.total, 'boundary', 'boundaries')} (${plural(facts.boundaries.fours, 'four', 'fours')} and ${plural(facts.boundaries.sixes, 'six', 'sixes')}).`
   });
 
   list.push({
     kind: 'extras',
-    text: `Bowling side conceded ${facts.extrasTotal} extras in the innings.`
+    text: `Bowling side conceded ${plural(facts.extrasTotal, 'extra', 'extras')} in the innings.`
   });
 
   return list;

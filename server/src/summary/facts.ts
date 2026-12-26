@@ -86,8 +86,14 @@ export function computeInningsFacts(
       }
     : null;
 
-  const sortedBowlers = [...inningsScore.bowlingCard].sort(
-    (a, b) => b.wickets - a.wickets || a.runs - b.runs || a.name.localeCompare(b.name)
+  const maxBowlerWickets =
+    inningsScore.bowlingCard.length > 0
+      ? Math.max(...inningsScore.bowlingCard.map((b) => b.wickets))
+      : 0;
+  const sortedBowlers = [...inningsScore.bowlingCard].sort((a, b) =>
+    maxBowlerWickets > 0
+      ? b.wickets - a.wickets || a.runs - b.runs || a.name.localeCompare(b.name)
+      : a.economy - b.economy || a.runs - b.runs || b.legalBalls - a.legalBalls || a.name.localeCompare(b.name)
   );
   const bestBowlerRaw = sortedBowlers[0] ?? null;
   const bestBowler = bestBowlerRaw

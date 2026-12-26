@@ -78,13 +78,40 @@ describe('summary/facts & pickThree & validateSummary', () => {
     const score = scoreInnings(balls, 1, 1);
     const facts = computeInningsFacts(score, 'Kalol Kings', 1, 1, balls);
     const headline = templateHeadline(facts);
-    const highlights = pickThree(buildHighlightCandidates(facts)).map((p) => p.text);
+    const candidates = buildHighlightCandidates(facts);
+    const highlights = pickThree(candidates).map((p) => p.text);
     const baseline = `${headline} ${highlights.join(' ')}`;
 
     expect(validateSummary({ headline, highlights: highlights.slice(0, 2) }, facts, ROSTER, baseline)).toEqual({
       ok: false,
       reason: 'highlights_count'
     });
+
+    // Check singular/plural & best-bowler highlight (with wickets vs 0 wickets)
+    const withWicket = candidates.find((c) => c.kind === 'best_bowler')?.text;
+    expect(withWicket).toBe('Best bowler: Meet Pandya took 1/11 in 1.0 overs.');
+    const topBatterText = candidates.find((c) => c.kind === 'top_scorer')?.text;
+    expect(topBatterText).toBe('Top scorer: Aarav Patel made 11 off 6 balls (1 four, 1 six).');
+    expect(validateSummary({ headline, highlights }, facts, ROSTER, baseline)).toEqual({ ok: true });
+
+    const zeroWktBalls: BallInput[] = [
+      makeSixDotBall(1, 1, 1),
+      makeSixDotBall(1, 2, 0),
+      makeSixDotBall(1, 3, 0),
+      makeSixDotBall(1, 4, 0),
+      makeSixDotBall(1, 5, 0),
+      makeSixDotBall(1, 6, 0)
+    ];
+    const zwFacts = computeInningsFacts(scoreInnings(zeroWktBalls, 1, 1), 'Kalol Kings', 1, 1, zeroWktBalls);
+    const zwCandidates = buildHighlightCandidates(zwFacts);
+    expect(zwCandidates.find((c) => c.kind === 'best_bowler')?.text).toBe(
+      'Most economical: Meet Pandya conceded 1 run in 1.0 overs (economy 1.00).'
+    );
+    const zwPicked = pickThree(zwCandidates).map((c) => c.text);
+    const zwHead = templateHeadline(zwFacts);
+    expect(
+      validateSummary({ headline: zwHead, highlights: zwPicked }, zwFacts, ROSTER, `${zwHead} ${zwPicked.join(' ')}`)
+    ).toEqual({ ok: true });
 
     expect(
       validateSummary(
