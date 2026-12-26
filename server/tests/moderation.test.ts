@@ -249,4 +249,44 @@ describe('moderation/service LLM layer', () => {
     const asciiPass = await downSvc.moderate('Great bowling today');
     expect(asciiPass).toEqual({ allowed: true, mode: 'rules_only' });
   });
+
+  it('caches LLM verdicts for 10 minutes with LRU eviction and degrades cleanly when daily share exhausts', async () => {
+    let clock = 1_000_000;
+    const gemini = new FakeProvider('gemini', [
+      '{"verdict":"allow","category":"other"}',
+      '{"verdict":"allow","category":"other"}',
+      '{"verdict":"allow","category":"other"}',
+      '{"verdict":"allow","category":"other"}'
+    ]);
+    const router = new LlmRouter({
+      providers: { gemini },
+      rpm: { gemini: 100 },
+      orders: { moderation: ['gemini'] },
+      dailyMax: { moderation: 3 },
+      now: () => clock
+    });
+    const svc = new ModerationService(router, async () => {}, () => clock, 2);
+
+    // Fill 2-entry LRU cache: first "alpha chat", then "beta chat"
+    expect((await svc.moderate('alpha chat message')).allowed).toBe(true);
+    expect((await svc.moderate('beta chat message')).allowed).toBe(true);
+    expect(gemini.calls).toHaveLength(2);
+
+    // Access "alpha chat message" at +9 minutes -> still valid (10m TTL) and promoted in LRU!
+    clock += 9 * 60_000;
+    expect((await svc.moderate('alpha chat message')).allowed).toBe(true);
+    expect(gemini.calls).toHaveLength(2);
+
+    // Insert "gamma chat message" -> evicts "beta chat message", while "alpha" stays cached
+    expect((await svc.moderate('gamma chat message')).allowed).toBe(true);
+    expect(gemini.calls).toHaveLength(3); // moderation daily share 3/3 now exhausted!
+
+    // "alpha" hits RAM cache even when daily share is exhausted; uncached ASCII fails open cleanly.
+    const alphaTrace = await svc.moderateWithTrace('alpha chat message');
+    expect(alphaTrace.provider).toBe('cache');
+
+    const asciiTrace = await svc.moderateWithTrace('uncached clean banter');
+    expect(asciiTrace.decision).toEqual({ allowed: true, mode: 'rules_only' });
+    expect((await svc.moderate('यह नया हिंदी संदेश है')).allowed).toBe(false);
+  });
 });

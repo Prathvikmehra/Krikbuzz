@@ -51,9 +51,11 @@ export const MODERATION_SYSTEM_PROMPT = [
   'Reply with JSON only matching: {"verdict":"allow"|"block","category":"hate|harassment|threat|sexual|self_harm|spam|other"}.'
 ].join(' ');
 
-const VERDICT_CACHE_TTL_MS = 60_000;
+const VERDICT_CACHE_TTL_MS = 10 * 60_000;
+const VERDICT_CACHE_MAX_ENTRIES = 2000;
 const LLM_MODERATION_TIMEOUT_MS = 2500;
 const WARN_THROTTLE_MS = 30_000;
+const EXHAUSTED_LOG_THROTTLE_MS = 60 * 60_000;
 
 interface CachedVerdict {
   decision: ModerationDecision;
@@ -77,12 +79,14 @@ async function defaultBlockLogger(entry: {
 export class ModerationService {
   private readonly cache = new Map<string, CachedVerdict>();
   private readonly lastWarnByReason = new Map<string, number>();
+  private lastExhaustedLogAt = 0;
   private rulesOnlyFallbackCount = 0;
 
   constructor(
     private readonly llm: LlmRouter,
     private readonly logBlock: BlockLogger = defaultBlockLogger,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly maxCacheEntries = VERDICT_CACHE_MAX_ENTRIES
   ) {}
 
   get rulesOnlyCount(): number {
@@ -187,6 +191,9 @@ export class ModerationService {
     const currentTime = this.now();
     const cached = this.cache.get(ruleRes.cacheKey);
     if (cached && cached.expiresAt > currentTime) {
+      // Refresh insertion order for true LRU eviction.
+      this.cache.delete(ruleRes.cacheKey);
+      this.cache.set(ruleRes.cacheKey, cached);
       if (!cached.decision.allowed && cached.decision.layer === 'llm') {
         await this.recordBlock(ctx, 'llm', cached.decision.category, text);
       }
@@ -197,6 +204,9 @@ export class ModerationService {
         latencyMs: this.now() - started,
         providerErrors: []
       };
+    }
+    if (cached) {
+      this.cache.delete(ruleRes.cacheKey);
     }
 
     // Neutralize any embedded delimiter before wrapping untrusted user text.
@@ -210,6 +220,13 @@ export class ModerationService {
     });
 
     if (!llmRes.ok) {
+      if (llmRes.reason === 'budget' && currentTime - this.lastExhaustedLogAt >= EXHAUSTED_LOG_THROTTLE_MS) {
+        this.lastExhaustedLogAt = currentTime;
+        logger.warn(
+          { purpose: 'moderation', errors: llmRes.errors },
+          'Moderation daily LLM share exhausted; degrading to rules/hold policy'
+        );
+      }
       const reasonKey = llmRes.reason.split(':')[0] || 'llm_error';
       return this.handleOutage(text, reasonKey, llmRes.errors, started);
     }
@@ -218,11 +235,13 @@ export class ModerationService {
     try {
       parsedJson = JSON.parse(llmRes.text);
     } catch {
+      this.llm.recordParseFailure('moderation');
       return this.handleOutage(text, 'malformed_json', [...llmRes.errors, 'malformed_json'], started);
     }
 
     const validated = llmVerdictSchema.safeParse(parsedJson);
     if (!validated.success) {
+      this.llm.recordParseFailure('moderation');
       return this.handleOutage(text, 'invalid_schema', [...llmRes.errors, 'invalid_schema'], started);
     }
 
@@ -231,14 +250,15 @@ export class ModerationService {
         ? { allowed: false, layer: 'llm', category: validated.data.category }
         : { allowed: true, mode: 'passed' };
 
+    this.cache.delete(ruleRes.cacheKey);
     this.cache.set(ruleRes.cacheKey, {
       decision,
       expiresAt: currentTime + VERDICT_CACHE_TTL_MS
     });
-    if (this.cache.size > 2000) {
-      for (const [k, v] of this.cache.entries()) {
-        if (v.expiresAt <= currentTime) this.cache.delete(k);
-      }
+    while (this.cache.size > this.maxCacheEntries) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.cache.delete(oldestKey);
     }
 
     if (!decision.allowed && decision.layer === 'llm') {
