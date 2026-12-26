@@ -47,6 +47,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
   app.set('trust proxy', 1);
   app.use((_req, res, next) => {
     res.setHeader('X-Instance-Id', instanceId);
+    res.setHeader('Permissions-Policy', 'microphone=(self), notifications=(self)');
     next();
   });
   app.use(
@@ -59,6 +60,8 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
           imgSrc: ["'self'", 'data:'],
           // Explicit ws:/wss: is needed because older Safari does not cover WebSockets under 'self'.
           connectSrc: ["'self'", 'ws:', 'wss:'],
+          workerSrc: ["'self'"],
+          manifestSrc: ["'self'"],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
           frameAncestors: ["'none'"]
@@ -146,8 +149,14 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
   app.use(
     express.static(publicDir, {
       setHeaders: (res, filePath) => {
-        if (path.basename(filePath) === 'index.html') {
+        const base = path.basename(filePath);
+        if (base === 'index.html' || base === 'sw.js') {
           res.setHeader('Cache-Control', 'no-cache');
+        }
+        if (base === 'sw.js') {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        } else if (base === 'manifest.webmanifest') {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
         }
       }
     })
