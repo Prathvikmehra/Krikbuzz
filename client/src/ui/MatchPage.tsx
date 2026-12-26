@@ -21,6 +21,7 @@ import { Scoreboard } from './Scoreboard';
 import { Scorecard } from './Scorecard';
 import { Skeleton } from './Skeleton';
 import { MatchTab, Tabs } from './Tabs';
+import { WicketAlertsControl } from './WicketAlertsControl';
 
 interface MatchPageProps {
   matchId: string;
@@ -93,10 +94,11 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
 
   return (
     <div>
-      <nav className="nav-bar" aria-label="Breadcrumb">
+      <nav className="nav-bar match-header-bar" aria-label="Breadcrumb">
         <a className="back-link" href="#/">
           ← All matches
         </a>
+        <WicketAlertsControl matchId={matchId} />
       </nav>
 
       {loading ? (

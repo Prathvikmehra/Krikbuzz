@@ -88,9 +88,10 @@ export function createPushRouter(config: AppConfig, deps: PushRouterDeps = {}): 
       }
 
       const parsed = parseWithSchema(subscribeSchema, req.body);
-      const match = await findMatchById(parsed.matchId);
+      const matchId = parsed.matchId ?? 'demo';
+      const match = await findMatchById(matchId);
       if (!match) {
-        throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${parsed.matchId}' not found`);
+        throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${matchId}' not found`);
       }
 
       const uaRaw = req.headers['user-agent'];

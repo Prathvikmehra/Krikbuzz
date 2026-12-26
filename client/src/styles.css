@@ -842,3 +842,24 @@ td.num {
   margin: 0.35rem 0 0;
   font-size: 0.82rem;
 }
+
+.match-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.push-control,
+.push-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.push-note,
+.push-feedback {
+  font-size: 0.85rem;
+}

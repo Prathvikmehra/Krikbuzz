@@ -367,3 +367,38 @@ export async function fetchMatchSummaries(
     `/api/matches/${encodeURIComponent(matchId)}/summaries${qs}`
   );
 }
+
+export interface PushConfigResponse {
+  enabled: boolean;
+  publicKey: string | null;
+}
+
+export async function fetchPushConfig(): Promise<PushConfigResponse> {
+  return fetchJson<PushConfigResponse>('/api/push/config');
+}
+
+export async function subscribePush(
+  matchId: string,
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+  token?: string | null
+): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>('/api/push/subscribe', {
+    method: 'POST',
+    token,
+    body: { matchId, subscription }
+  });
+}
+
+export async function unsubscribePush(endpoint: string): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>('/api/push/subscribe', {
+    method: 'DELETE',
+    body: { endpoint }
+  });
+}
+
+export async function sendTestPush(endpoint: string): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>('/api/push/test', {
+    method: 'POST',
+    body: { endpoint }
+  });
+}
