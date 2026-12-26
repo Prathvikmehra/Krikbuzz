@@ -30,12 +30,12 @@ export function runsRunOnBall(b: {
   }
 }
 
-interface CreaseState {
+export interface CreaseState {
   striker: string;
   nonStriker: string;
 }
 
-function reconstructCrease(inningsBalls: BallInput[], battingTeam: string): CreaseState {
+export function reconstructCrease(inningsBalls: BallInput[], battingTeam: string): CreaseState {
   const squad = getSquad(battingTeam);
   let striker = squad.players[0].name;
   let nonStriker = squad.players[1].name;

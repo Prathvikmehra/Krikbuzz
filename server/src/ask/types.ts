@@ -1,24 +1,36 @@
 /**
- * Shared TypeScript types for the grounded Ask-the-match pipeline.
- * Defines the closed intent enum, structured facts container, and HTTP response payload.
+ * Shared TypeScript types for the expanded grounded Ask-the-match pipeline.
+ * Defines all 33 closed intents, structured facts, prediction-refusal flag, and API response shape.
  */
 export const ASK_INTENTS = [
   'current_score',
+  'match_status',
   'who_is_batting',
+  'who_is_on_strike',
   'who_is_bowling',
   'top_scorer',
   'top_wicket_taker',
+  'best_player',
+  'highest_score',
   'batter_stats',
+  'strike_rate',
   'bowler_stats',
+  'economy',
   'last_wicket',
   'last_ball',
   'over_runs',
   'run_rate',
   'required_rate',
   'target',
+  'runs_needed',
+  'balls_remaining',
+  'wickets_down',
+  'partnership',
   'extras',
   'fours_count',
   'sixes_count',
+  'boundaries',
+  'dot_balls',
   'match_result',
   'fall_of_wickets',
   'innings_summary',
@@ -39,6 +51,7 @@ export interface AskParams {
 export interface AskClassification {
   intent: AskIntent;
   params: AskParams;
+  isPredictionRefusal?: boolean;
 }
 
 export interface Facts {
@@ -47,6 +60,8 @@ export interface Facts {
   basedOn: string;
   isEmpty: boolean;
   refusalReason?: string;
+  isPredictionRefusal?: boolean;
+  questionTokens?: string[];
   ambiguousCandidates?: string[];
   data: Record<string, unknown>;
   allowedNumbers: Set<string>;

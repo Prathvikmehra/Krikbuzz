@@ -1,6 +1,6 @@
 /**
- * Grounded Ask-the-match orchestrator combining deterministic rule matching, LLM classification/phrasing, and fallback.
- * Never invents numbers or leaks private fields: every response falls back cleanly to renderAnswer(facts).
+ * Grounded Ask-the-match orchestrator using scored rules, constrained LLM classifier, and phrasing gate.
+ * Logs unsupported/low-confidence queries cleanly and skips LLM phrasing once Ask daily share exceeds 60%.
  */
 import { BallRow, MatchRow } from '../domain/types';
 import { AppError } from '../http/errors';
@@ -19,8 +19,11 @@ import { renderAnswer } from './template';
 import { AskClassification, AskResponse, Facts } from './types';
 import { validateAnswer } from './validate';
 
+export type AskMatchedBy = 'rules' | 'llm' | 'none';
+
 export interface AskDiagnosticResult {
   response: AskResponse;
+  matchedBy: AskMatchedBy;
   usedClassifierLlm: boolean;
   usedPhraserLlm: boolean;
   facts: Facts;
@@ -30,14 +33,14 @@ export interface AskDiagnosticResult {
 }
 
 const SUGGESTIONS: readonly string[] = [
+  'Who is winning?',
+  'Who is the best player?',
   'What is the current score?',
-  'Who is batting right now?',
-  'Who is the top scorer?',
-  'Who has taken the most wickets?',
+  'How many balls left?',
+  'What is the current partnership?',
+  'Who took the most wickets?',
   'What happened on the last ball?',
-  'What is the current run rate?',
-  'Who leads the prediction leaderboard?',
-  'How many extras have been conceded?'
+  'Who leads the prediction leaderboard?'
 ];
 
 function getMatchRoster(match: MatchRow, gameBalls: BallRow[]): string[] {
@@ -60,7 +63,16 @@ function getMatchRoster(match: MatchRow, gameBalls: BallRow[]): string[] {
   return Array.from(names);
 }
 
-const TRIVIAL_PHRASE_SKIP_INTENTS = new Set(['unsupported', 'last_ball', 'target', 'run_rate']);
+const TRIVIAL_PHRASE_SKIP_INTENTS = new Set([
+  'unsupported',
+  'last_ball',
+  'target',
+  'run_rate',
+  'best_player',
+  'match_status'
+]);
+
+const ASK_PHRASE_SHARE_CUTOFF = 0.6;
 
 export class AskService {
   constructor(private readonly router: LlmRouter) {}
@@ -84,43 +96,76 @@ export class AskService {
     const gameBalls = await getBallsForGame(match.id, match.current_game_no);
     const roster = getMatchRoster(match, gameBalls);
 
-    // Step 1: Deterministic intent matcher, falling back to constrained LLM classifier.
+    // Step 1: Scored rule matcher, falling back to constrained LLM classifier when unsure.
     let usedClassifierLlm = false;
+    let matchedBy: AskMatchedBy = 'none';
     let classification: AskClassification;
     const ruleHit = matchQuestionByRules(question, roster);
+
     if (ruleHit.matched) {
       classification = ruleHit.classification;
+      matchedBy = 'rules';
     } else if (this.router.hasAvailableProvider('ask') && this.router.hasBudget('ask')) {
       usedClassifierLlm = true;
       const clsRes = await this.router.complete('ask', buildClassifierPrompt(question, roster));
-      classification = clsRes.ok
-        ? parseClassifierResponse(clsRes.text)
-        : { intent: 'unsupported', params: {} };
+      if (clsRes.ok) {
+        classification = parseClassifierResponse(clsRes.text);
+        matchedBy = classification.intent === 'unsupported' ? 'none' : 'llm';
+      } else if (ruleHit.topCandidates.length > 0) {
+        // Offline/exhausted tie-break picks the top candidate rather than failing completely.
+        classification = { intent: ruleHit.topCandidates[0].intent, params: {} };
+        matchedBy = 'rules';
+      } else {
+        classification = { intent: 'unsupported', params: {} };
+        matchedBy = 'none';
+      }
+    } else if (ruleHit.topCandidates.length > 0) {
+      classification = { intent: ruleHit.topCandidates[0].intent, params: {} };
+      matchedBy = 'rules';
     } else {
       classification = { intent: 'unsupported', params: {} };
+      matchedBy = 'none';
     }
 
-    // Step 2 & 3: Resolve parameters and build typed, grounded facts from DB data.
-    const facts = await buildFactsForIntent(classification, { match, gameBalls, roster });
+    if (classification.intent === 'unsupported' || matchedBy === 'none' || !ruleHit.matched) {
+      logger.info(
+        {
+          excerpt: [...question].slice(0, 80).join(''),
+          intent: classification.intent,
+          matchedBy
+        },
+        'Ask unsupported or low-confidence question'
+      );
+    }
 
-    // Step 4: Always compute deterministic template answer first.
+    // Step 2 & 3: Build grounded facts from PostgreSQL ball state.
+    const facts = await buildFactsForIntent(classification, {
+      match,
+      gameBalls,
+      roster,
+      question
+    });
+
+    // Step 4: Deterministic template answer is always computed first.
     const templateAnswer = renderAnswer(facts);
 
     const refused = Boolean(facts.refusalReason);
-    const grounded = !refused;
+    const grounded = facts.isPredictionRefusal ? true : !refused;
     let finalAnswer = templateAnswer;
     let usedPhraserLlm = false;
     let validatorOk = true;
     let validatorReason: string | undefined;
 
-    // Step 5: Optional LLM rephrasing only for grounded non-empty, non-ambiguous, non-trivial answers.
+    // Step 5: Optional LLM rephrasing only while Ask daily share is below 60%.
     const shouldPhrase =
       grounded &&
+      !refused &&
       !facts.isEmpty &&
       !facts.ambiguousCandidates &&
       !TRIVIAL_PHRASE_SKIP_INTENTS.has(facts.intent) &&
       this.router.hasAvailableProvider('ask') &&
-      this.router.hasBudget('ask');
+      this.router.hasBudget('ask') &&
+      this.router.getDailyUsageRatio('ask') < ASK_PHRASE_SHARE_CUTOFF;
 
     if (shouldPhrase) {
       usedPhraserLlm = true;
@@ -158,6 +203,7 @@ export class AskService {
         refused,
         basedOn: facts.basedOn
       },
+      matchedBy,
       usedClassifierLlm,
       usedPhraserLlm,
       facts,

@@ -1,6 +1,6 @@
 /**
  * Real-provider diagnostic script running AskService against the live PostgreSQL dev database.
- * Usage: npm run askcheck -- "<question>" (prints intent, LLM usage, facts, template, and final answer).
+ * Usage: npm run askcheck -- "<question>" (prints intent, matchedBy, LLM usage, template, and final answer).
  */
 import path from 'path';
 import dotenv from 'dotenv';
@@ -15,7 +15,8 @@ async function main(): Promise<void> {
   const question = process.argv.slice(2).join(' ').trim();
   if (!question) {
     console.error('Usage: npm run askcheck -- "<question>"');
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const config = loadConfig();
@@ -23,6 +24,7 @@ async function main(): Promise<void> {
 
   try {
     const router = createLlmRouterFromConfig(config);
+    await router.initPersistence();
     const service = new AskService(router);
     const diag = await service.runWithDiagnostics('demo', question);
 
@@ -31,6 +33,7 @@ async function main(): Promise<void> {
         {
           question,
           intent: diag.response.intent,
+          matchedBy: diag.matchedBy,
           grounded: diag.response.grounded,
           refused: diag.response.refused,
           basedOn: diag.response.basedOn,
@@ -39,12 +42,7 @@ async function main(): Promise<void> {
           validatorOk: diag.validatorOk,
           validatorReason: diag.validatorReason ?? null,
           templateAnswer: diag.templateAnswer,
-          finalAnswer: diag.response.answer,
-          facts: {
-            ...diag.facts,
-            allowedNumbers: Array.from(diag.facts.allowedNumbers),
-            allowedNames: Array.from(diag.facts.allowedNames)
-          }
+          finalAnswer: diag.response.answer
         },
         null,
         2
@@ -57,5 +55,5 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   console.error(err);
-  process.exit(1);
+  process.exitCode = 1;
 });
