@@ -47,20 +47,40 @@ Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authen
 | `WS_RING_SIZE` | No | `500` | Per-match in-memory ball ring buffer capacity |
 | `GROQ_API_KEY` | No | — | Groq API key (optional; skipped if unset) |
 | `GEMINI_API_KEY` | No | — | Google Gemini API key (optional; skipped if unset) |
-| `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Default fast Groq model (`console.groq.com/docs/models`) |
-| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Default fast Gemini model (`ai.google.dev/gemini-api/docs/models`) |
-| `GROQ_RPM` | No | `25` | Token-bucket cap for Groq (leaves headroom under 30 RPM free tier for Day 4) |
-| `GEMINI_RPM` | No | `10` | Token-bucket cap for Gemini (conservative for 5–15 RPM free tier) |
-| `LLM_ORDER_MODERATION` | No | `gemini,groq` | Provider priority for chat moderation (`high` priority) |
-| `LLM_ORDER_COMMENTARY` | No | `groq,gemini` | Provider priority for live ball commentary (`low` priority) |
-| `LLM_ORDER_ASK` | No | `groq,gemini` | Provider priority for Ask-the-match (`high` priority) |
-| `LLM_ORDER_SUMMARY` | No | `gemini,groq` | Provider priority for innings summaries (`low` priority) |
-| `COMMENTARY_LLM_DAILY_MAX` | No | `5000` | Daily UTC cap on LLM ball commentary calls |
-| `ASK_LLM_DAILY_MAX` | No | `1500` | Daily UTC cap on LLM Ask calls |
-| `SUMMARY_LLM_DAILY_MAX` | No | `300` | Daily UTC cap on LLM innings summary calls |
+| `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Model for `groq-20b` lane |
+| `GROQ_120B_MODEL` | No | `openai/gpt-oss-120b` | Model for `groq-120b` lane |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Model for `gemini-lite` lane |
+| `GROQ_RPM` / `GROQ_20B_RPD` | No | `8` / `85` | Safety-margined RPM/RPD for `groq-20b` (real: 10 RPM, 100 RPD) |
+| `GROQ_120B_RPM` / `GROQ_120B_RPD` | No | `8` / `85` | Safety-margined RPM/RPD for `groq-120b` (real: 10 RPM, 100 RPD) |
+| `GEMINI_RPM` / `GEMINI_RPD` | No | `12` / `440` | Safety-margined RPM/RPD for `gemini-lite` (real: 15 RPM, 500 RPD) |
+| `INSTANCE_COUNT` | No | `1` | Divides per-instance RPM buckets cleanly across nodes |
+| `LLM_ORDER_MODERATION` | No | `gemini-lite,groq-120b,groq-20b` | Lane preference order for chat moderation (`high` priority) |
+| `LLM_ORDER_COMMENTARY` | No | `gemini-lite,groq-20b` | Lane preference order for live ball commentary (`low` priority) |
+| `LLM_ORDER_ASK` | No | `groq-120b,gemini-lite,groq-20b` | Lane preference order for Ask-the-match (`high` priority) |
+| `LLM_ORDER_SUMMARY` | No | `groq-20b,gemini-lite` | Lane preference order for innings summaries (`low` priority) |
+| `MODERATION_LLM_DAILY_MAX` | No | `250` | Daily UTC share across lanes for moderation |
+| `COMMENTARY_LLM_DAILY_MAX` | No | `150` | Daily UTC share across lanes for live commentary |
+| `COMMENTARY_LLM_HOURLY_MAX` | No | `40` | Hourly UTC cap on live commentary calls |
+| `COMMENTARY_MODE` | No | `moments` | `moments` (sixes/wickets + budget-gated 4s/no-balls), `all`, or `bank` |
+| `ASK_LLM_DAILY_MAX` | No | `150` | Daily UTC share across lanes for Ask-the-match |
+| `SUMMARY_LLM_DAILY_MAX` | No | `40` | Daily UTC share across lanes for innings summaries |
 | `COMMENTARY_WARM_SECONDS` | No | `120` | Seconds a match stays warm after an HTTP read without WebSockets |
-| `COMMENTARY_QUEUE_MAX` | No | `8` | Max queued/active commentary LLM tasks before template fallback |
+| `COMMENTARY_QUEUE_MAX` | No | `8` | Max queued/active commentary LLM tasks before phrasebook fallback |
 | `COMMENTARY_CONCURRENCY` | No | `2` | Max concurrent commentary LLM requests |
+
+## LLM Quotas & Commentary Tiers
+
+Real free-tier limits vs Krikbuzz lane caps (~12% safety margin):
+
+| Lane | Provider & Model | Console Limit | Configured Cap |
+| --- | --- | --- | --- |
+| `gemini-lite` | Google `gemini-3.5-flash-lite` | 15 RPM, 500 RPD, 250K TPM | 12 RPM, 440 RPD |
+| `groq-20b` | Groq `openai/gpt-oss-20b` | 10 RPM, 100 RPD, 8K TPM, 200K TPD | 8 RPM, 85 RPD |
+| `groq-120b` | Groq `openai/gpt-oss-120b` | 10 RPM, 100 RPD, 8K TPM, 200K TPD | 8 RPM, 85 RPD |
+
+- **Per-purpose daily shares**: `moderation` `250`, `ask` `150`, `summary` `40`, `commentary` `150` (`40/hour`), persisted in Postgres (`llm_usage`) so restarts and multiple instances cannot overspend. Low-priority tasks (`commentary`, `summary`) never take a lane's last 30% per-minute headroom.
+- **When a share is exhausted**: `LlmRouter` never throws and returns `{ ok: false, reason: 'budget' | 'capacity' }`. Commentary drops seamlessly to the AI-written phrasebook (`bank`), Ask skips phrasing past 60% daily usage and answers via deterministic rules/templates, and moderation continues enforcing Layer 1 rules (failing open as `rules_only` for pure ASCII and holding non-Latin text with `503 MODERATION_UNAVAILABLE`).
+- **Commentary `"AI"` pill**: Both `'llm'` (generated live for key moments like wickets, sixes, and budget-permitting fours/no-balls) and `'bank'` (lines from the offline AI-written phrasebook `bank.generated.json`, with `{batter}`/`{bowler}`/`{out}`/`{over}` filled from the ball row by code) carry the accessible `"AI"` (`AI-written commentary`) pill in the live feed; hand-written `'template'` fallbacks show no pill.
 
 ## Root Scripts
 
@@ -70,10 +90,12 @@ Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authen
 - `npm run dev:client`: runs the Vite dev server on `:5173` proxying `/api` and `/ws` to `:3000`
 - `npm test`: runs the server and client Vitest suites sequentially
 - `npm run loadtest`: runs `scripts/loadtest.mjs`
-- `npm run llmcheck`: sends a minimal JSON check to each configured LLM provider and prints `OK`/`FAIL`
+- `npm run llmcheck`: verifies every configured LLM lane (`gemini-lite`, `groq-20b`, `groq-120b`)
 - `npm run modcheck -- "<text>"`: runs the real 2-layer moderation pipeline and prints trace details
-- `npm run commentcheck`: tests real LLM commentary + validator across 12 crafted ball scenarios
-- `npm run askcheck -- "<question>"`: runs Ask-the-match against the live DB + real LLM providers
+- `npm run commentcheck`: tests 3-tier Commentary v2 across 12 crafted ball scenarios
+- `npm run askcheck -- "<question>"`: runs Ask-the-match against the live DB + real LLM lanes
+- `npm run bank:generate`: generates/resumes `server/src/commentary/bank.generated.json` via real LLMs (capped at 40 calls, >=7s apart)
+- `npm run bank:review`: prints and validates every phrasebook category in `bank.generated.json`
 
 ## API Reference
 
@@ -82,6 +104,7 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | Method & Path | Auth | Request / Query | Example Response |
 | --- | --- | --- | --- |
 | `GET /api/health` | Public | — | `200 { "status": "ok" }` |
+| `GET /api/status` | Public | — | `200 { "status": "ok", "llm": { "lanes": [...], "purposes": [...] } }` |
 | `POST /api/auth/signup` | Public | `{ "email", "password", "name" }` | `201 { "token": "...", "user": { "id", "email", "name", "role": "fan" } }` |
 | `POST /api/auth/login` | Public | `{ "email", "password" }` | `200 { "token": "...", "user": { "id", "email", "name", "role" } }` |
 | `GET /api/auth/me` | Bearer | — | `200 { "user": { "id", "email", "name", "role" } }` |
@@ -100,14 +123,14 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | `GET /api/matches/:id/ask/suggestions` | Public | — | `200 { "suggestions": ["What is the current score?", ...] }` |
 | `GET /api/matches/:id/summaries` | Public | `?gameNo=1` | `200 { "summaries": [{ "matchId", "gameNo", "innings", "headline", "highlights": [...], "source": "template"\|"llm" }] }` |
 
-Each `BallDto` in `/state`, `/balls`, and live WebSocket `ball` messages includes `commentary` (`string | null`) and `commentarySource` (`"template" | "llm" | null`).
+Each `BallDto` in `/state`, `/balls`, and live WebSocket `ball` messages includes `commentary` (`string | null`) and `commentarySource` (`"template" | "llm" | "bank" | null`).
 
 ## Chat Rate Limits & Moderation
 
 - **Rate limits (per user ID, never by IP)**: `5` accepted messages per `10 s` and `15` total attempts per `10 s`. Exceeding either returns `429 RATE_LIMITED` with a `Retry-After` header (seconds) and `details.retryAfterMs`. Blocked (`422`) messages release the 5-message acceptance slot.
 - **Moderation layers**:
   1. **Layer 1 (Rules)**: Unicode NFKC/NFC, Devanagari nukta/ZWJ/anusvara normalization, leetspeak/separator/consonant-skeleton normalization, English/Hinglish/Devanagari/Gujarati word-boundary rules, directed-insult proximity checks (Latin + Devanagari + mixed), threats, self-harm, and spam links/phones—while allowing normal cricket banter (`"killer yorker"`, `"smashed it"`). Blocks return `422 MESSAGE_BLOCKED` with `details.category` and write a 60-char excerpt to `moderation_log`.
-  2. **Layer 2 (LLM)**: If rules pass and text has `>= 2` words or non-Latin letters, checks via the multilingual LLM prompt inside a 2.5 s split budget across providers (`gemini` then `groq`) with a 60 s verdict cache. During a total LLM outage, pure Latin/ASCII messages fail open (`rules_only`), while non-Latin messages are held with `503 MODERATION_UNAVAILABLE`.
+  2. **Layer 2 (LLM)**: If rules pass and text has `>= 2` words or non-Latin letters, checks via the multilingual LLM prompt inside a 2.5 s split budget across configured lanes (`gemini-lite`, `groq-120b`, `groq-20b`) with a 10-minute (2000-entry) LRU verdict cache. During a total LLM outage or daily share exhaustion, pure Latin/ASCII messages fail open (`rules_only`), while non-Latin messages are held with `503 MODERATION_UNAVAILABLE`.
 
 ## Predictions & Scoring
 

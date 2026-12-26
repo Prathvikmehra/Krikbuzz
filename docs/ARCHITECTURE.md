@@ -109,10 +109,17 @@ Ask-the-match (`server/src/ask/`), ball commentary (`server/src/commentary/`), a
 
 `advanceMatch()` commits the ball row, emits immediately on `ballBus` (with `commentary: null`), and then calls `onBallCommitted` fire-and-forget **without awaiting**. Live WebSocket fans receive the ball score within milliseconds regardless of LLM latency. Commentary generation runs asynchronously on a bounded queue (`COMMENTARY_QUEUE_MAX = 8`, `COMMENTARY_CONCURRENCY = 2`), skips cold matches with zero active viewers/reads, persists idempotently via `WHERE commentary IS NULL`, and pushes a separate `commentary` `roomBus` frame while updating the in-memory `RingBuffer` so reconnect replays include the finished line.
 
-## LLM quota management
+## LLM lanes, shares, and persistence design
 
-Because the demo match ticks indefinitely every 2.5 s (~34,560 balls/day), unrestricted LLM calls would burn through free-tier RPM and daily quotas:
-- **Priority reservation**: `moderation` and `ask` are `high` priority; background `commentary` and `summary` are `low` priority and are refused whenever a provider bucket drops below 30% remaining capacity, keeping interactive paths responsive.
-- **Daily UTC budgets**: `COMMENTARY_LLM_DAILY_MAX`, `ASK_LLM_DAILY_MAX`, and `SUMMARY_LLM_DAILY_MAX` cap per-purpose daily calls and reset at UTC midnight cleanly.
-- **Warm-match gating**: Cold matches with no WebSocket viewers and no HTTP read within `COMMENTARY_WARM_SECONDS` use zero-cost template commentary until a viewer arrives.
-- **Circuit breaker**: 3 consecutive failures or any HTTP `429` opens that provider's breaker for 30 s (honouring `Retry-After`) and routes directly to fallback providers or templates.
+Free-tier provider quotas total roughly 700 calls/day across Gemini (`15 RPM / 500 RPD`) and Groq (`10 RPM / 100 RPD` per `gpt-oss` model), and providers reset daily windows asynchronously rather than strictly at UTC midnight. To prevent quota exhaustion:
+- **Lanes (`provider + model`)**: `gemini-lite` (`12 RPM / 440 RPD`), `groq-20b` (`8 RPM / 85 RPD`), and `groq-120b` (`8 RPM / 85 RPD`) apply a ~12% safety margin. Each instance divides its in-memory RPM buckets by `INSTANCE_COUNT`.
+- **Daily shares & hourly commentary cap**: `moderation` (`250`), `ask` (`150`), `summary` (`40`), and `commentary` (`150/day`, `40/hour`) prevent any single background feature from starving interactive moderation or Q&A. Low-priority tasks (`commentary`, `summary`) cannot consume a lane's final 30% per-minute bucket headroom.
+- **Persistent usage mirror (`llm_usage`)**: every attempt reaching a provider increments `llm_usage(day, lane, purpose)` via `INSERT ... ON CONFLICT DO UPDATE`. The router loads today's counts at boot and syncs every 60 s so restarts and multi-instance deployments respect shared daily caps (failing gracefully back to memory counters if DB writes fail).
+- **Provider authority on 429**: HTTP `429` responses with `Retry-After > 10 min` mark that lane `exhausted` until the reset time; short backoffs trigger the 30 s circuit breaker. Every failure reason (`budget`, `capacity`, `timeout`, `http_<status>`, `parse`, `validation`, `circuit_open`) is tracked in `llmStats()` and exposed cleanly (without keys) via `GET /api/status`.
+
+## Why commentary uses an AI-written phrasebook
+
+Calling a live LLM on ~34,560 simulated balls/day would blow past free-tier limits in minutes. Commentary v2 splits into three deterministic-fallback tiers:
+1. **Live moments (`'llm'`)**: only warm matches spend live LLM commentary on high-impact events (always wickets and sixes; fours and no-balls only while `>=50%` of the hourly cap remains, controlled by `COMMENTARY_MODE`), guarded by `validateCommentary` and an 8-line recent-opening repetition filter.
+2. **AI-written phrasebook (`'bank'`)**: offline generation (`npm run bank:generate`) curates 24+ lively commentator phrasings per outcome across 19 categories into `bank.generated.json`. The bank lines contain **zero facts, digits, or real-world player names**—only `{batter}`, `{bowler}`, `{out}`, and `{over}` placeholders validated at commit time (`validateBankLine`) and again in unit tests. At runtime, code hashes `seq` + category while avoiding the last 8 variants and slots exact fields from the database ball row.
+3. **Deterministic template (`'template'`)**: instant hand-written baseline if a bank category is missing or fails runtime checks.
