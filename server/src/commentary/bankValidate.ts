@@ -1,15 +1,90 @@
 /**
- * Pure validator for AI-written commentary phrasebook templates.
- * Enforces allowed placeholders, length/word bounds, claim/number/casing guards, and cricketer deny list.
+ * Pure validator for AI-written commentary phrasebook templates and shared grounding word lists.
+ * Enforces {dismissed}/{batter}/{bowler}/{over} rules, uniqueness, BANNED_DETAIL exclusions, and grammar.
  */
 import { BankCategory } from './categories';
 import { FAMOUS_CRICKET_DENY_NAMES } from './denylist';
-import { BANNED_CLAIM_PHRASES, containsUrl } from './validate';
 
 export type BankValidationResult = { ok: true } | { ok: false; reason: string };
 
 const BASE_PLACEHOLDERS = new Set(['batter', 'bowler', 'over']);
-const WICKET_PLACEHOLDERS = new Set(['batter', 'bowler', 'over', 'out']);
+const WICKET_PLACEHOLDERS = new Set(['dismissed', 'bowler', 'over']);
+
+export const BANNED_CLAIM_PHRASES: readonly string[] = [
+  'century',
+  'centuries',
+  'fifty',
+  'fifties',
+  'half-century',
+  'half century',
+  'hundred',
+  'record',
+  'career',
+  'average',
+  'so far',
+  'tally',
+  'total',
+  'target',
+  'need',
+  'needs',
+  'needed',
+  'required',
+  'equation',
+  'milestone',
+  'partnership',
+  'win',
+  'won',
+  'lose',
+  'lost',
+  'series',
+  'tournament',
+  'world cup'
+];
+
+export const BANNED_DETAIL_TERMS: readonly string[] = [
+  'cover',
+  'covers',
+  'point',
+  'midwicket',
+  'mid-wicket',
+  'mid off',
+  'mid on',
+  'square leg',
+  'fine leg',
+  'third man',
+  'long on',
+  'long off',
+  'deep',
+  'slip',
+  'slips',
+  'gully',
+  'silly',
+  'yorker',
+  'bouncer',
+  'googly',
+  'doosra',
+  'spin',
+  'spinner',
+  'pace',
+  'swing',
+  'seam',
+  'full toss',
+  'free hit',
+  'crowd',
+  'stadium',
+  'pitch',
+  'weather',
+  'rain',
+  'floodlights',
+  'rope',
+  'ropes',
+  'boundary',
+  'stands',
+  'keeper',
+  'gloves',
+  'umpire',
+  'signals'
+];
 
 const NUMBER_WORD_LIST = [
   'one',
@@ -51,6 +126,10 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+export function containsUrl(text: string): boolean {
+  return /https?:\/\/|www\./i.test(text);
+}
+
 const CLAIM_RE = new RegExp(
   `\\b(?:${BANNED_CLAIM_PHRASES.map((p) => escapeRegex(p).replace(/\s+/g, '\\s+')).join('|')})\\b`,
   'i'
@@ -61,7 +140,50 @@ const WICKET_RE = new RegExp(
   'i'
 );
 
+const BANNED_DETAIL_ENTRIES = BANNED_DETAIL_TERMS.map((raw) => {
+  const normalized = raw.replace(/-/g, ' ').toLowerCase();
+  const regex = new RegExp(`\\b${escapeRegex(normalized).replace(/\s+/g, '\\s+')}\\b`, 'i');
+  return { raw, normalized, regex };
+});
+
+function isDetailAllowedForCategory(term: string, category: BankCategory | null): boolean {
+  if (!category) return false;
+  if (term === 'boundary' || term === 'stands') {
+    return category === 'four' || category === 'six';
+  }
+  if (term === 'keeper' || term === 'gloves') {
+    return category === 'bye';
+  }
+  if (term === 'umpire' || term === 'signals') {
+    return (
+      category === 'wide' ||
+      category === 'wide_runs' ||
+      category === 'noball' ||
+      category === 'noball_runs'
+    );
+  }
+  return false;
+}
+
+export function findBannedDetail(text: string, category: BankCategory | null): string | null {
+  const normalizedText = text.replace(/-/g, ' ');
+  for (const entry of BANNED_DETAIL_ENTRIES) {
+    if (isDetailAllowedForCategory(entry.raw, category)) continue;
+    if (entry.regex.test(normalizedText)) {
+      return entry.raw;
+    }
+  }
+  return null;
+}
+
 const EMOJI_RE = /\p{Extended_Pictographic}/gu;
+
+export function checkRenderedEndGrammar(rendered: string, actorNames: readonly string[]): boolean {
+  if (actorNames.length === 0) return true;
+  const alts = actorNames.map((n) => escapeRegex(n)).join('|');
+  const badEndRe = new RegExp(`(?:\\band|\\brun|\\bshort)\\s+(?:${alts})[.!?]*$`, 'i');
+  return !badEndRe.test(rendered.trim());
+}
 
 export function validateBankLine(line: string, category: BankCategory): BankValidationResult {
   if (typeof line !== 'string' || line.length === 0 || line !== line.trim()) {
@@ -85,27 +207,39 @@ export function validateBankLine(line: string, category: BankCategory): BankVali
     return { ok: false, reason: 'too_many_emojis' };
   }
 
-  // Validate balanced placeholders cleanly.
-  const withoutValidPlaceholders = line.replace(/\{(batter|bowler|over|out)\}/g, '');
-  if (/[{}]/.test(withoutValidPlaceholders)) {
-    return { ok: false, reason: 'invalid_or_unbalanced_placeholder' };
-  }
-
-  const placeholders = Array.from(line.matchAll(/\{([a-z]+)\}/g)).map((m) => m[1]);
   const isWicket = category.startsWith('wicket_');
   const allowedSet = isWicket ? WICKET_PLACEHOLDERS : BASE_PLACEHOLDERS;
 
+  // Validate balanced placeholders cleanly and ensure only allowed names exist.
+  const withoutAnyAllowed = isWicket
+    ? line.replace(/\{(dismissed|bowler|over)\}/g, '')
+    : line.replace(/\{(batter|bowler|over)\}/g, '');
+  if (/[{}]/.test(withoutAnyAllowed)) {
+    return { ok: false, reason: 'invalid_or_disallowed_placeholder' };
+  }
+
+  const placeholders = Array.from(line.matchAll(/\{([a-z]+)\}/g)).map((m) => m[1]);
+  const counts = new Map<string, number>();
   for (const ph of placeholders) {
     if (!allowedSet.has(ph)) {
       return { ok: false, reason: `disallowed_placeholder:${ph}` };
     }
+    const next = (counts.get(ph) ?? 0) + 1;
+    if (next > 1) {
+      return { ok: false, reason: `duplicate_placeholder:${ph}` };
+    }
+    counts.set(ph, next);
   }
 
-  if (!placeholders.some((p) => p === 'batter' || p === 'bowler' || p === 'out')) {
+  if (!placeholders.some((p) => p === 'batter' || p === 'bowler' || p === 'dismissed')) {
     return { ok: false, reason: 'missing_actor_placeholder' };
   }
-  if (isWicket && !placeholders.some((p) => p === 'out' || p === 'batter')) {
-    return { ok: false, reason: 'missing_wicket_batter_or_out' };
+  if (isWicket && !placeholders.includes('dismissed')) {
+    return { ok: false, reason: 'missing_dismissed_placeholder' };
+  }
+
+  if (/(?:\band|\brun|\bshort)\s+\{(?:batter|bowler|dismissed)\}[.!?]*$/i.test(line)) {
+    return { ok: false, reason: 'bad_end_grammar' };
   }
 
   // Word count (strip emojis/punctuation, count words including placeholder tokens).
@@ -117,6 +251,11 @@ export function validateBankLine(line: string, category: BankCategory): BankVali
   const claimHit = CLAIM_RE.exec(line);
   if (claimHit) {
     return { ok: false, reason: `claim_word:${claimHit[0].toLowerCase()}` };
+  }
+
+  const detailHit = findBannedDetail(line, category);
+  if (detailHit) {
+    return { ok: false, reason: `banned_detail:${detailHit}` };
   }
 
   const allowedWord = ALLOWED_CATEGORY_NUMBER_WORD[category];

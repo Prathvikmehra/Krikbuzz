@@ -1,8 +1,12 @@
 /**
  * Pure validator guarding every LLM-generated commentary line before storage or broadcast.
- * Rejects invented numbers, uninvolved roster players, claim words, URLs, or wrong wicket wording.
+ * Rejects invented numbers, uninvolved roster players, claim/detail words, URLs, or wrong wicket wording.
  */
 import { BallDto } from '../domain/types';
+import { BANNED_CLAIM_PHRASES, containsUrl, findBannedDetail } from './bankValidate';
+import { ballToBankCategory } from './categories';
+
+export { BANNED_CLAIM_PHRASES, containsUrl };
 
 export type CommentaryValidation = { ok: true } | { ok: false; reason: string };
 
@@ -18,37 +22,6 @@ const NUMBER_WORDS: Record<string, number> = {
   nine: 9,
   ten: 10
 };
-
-export const BANNED_CLAIM_PHRASES: readonly string[] = [
-  'century',
-  'centuries',
-  'fifty',
-  'fifties',
-  'half-century',
-  'half century',
-  'hundred',
-  'record',
-  'career',
-  'average',
-  'so far',
-  'tally',
-  'total',
-  'target',
-  'need',
-  'needs',
-  'needed',
-  'required',
-  'equation',
-  'milestone',
-  'partnership',
-  'win',
-  'won',
-  'lose',
-  'lost',
-  'series',
-  'tournament',
-  'world cup'
-];
 
 const WICKET_WORDS: readonly string[] = [
   'out',
@@ -78,10 +51,6 @@ function buildPhraseRegex(phrases: readonly string[]): RegExp {
 const CLAIM_REGEX = buildPhraseRegex(BANNED_CLAIM_PHRASES);
 const WICKET_REGEX = buildPhraseRegex(WICKET_WORDS);
 const NUMBER_WORD_REGEX = buildPhraseRegex(Object.keys(NUMBER_WORDS));
-
-export function containsUrl(text: string): boolean {
-  return /https?:\/\/|www\./i.test(text);
-}
 
 export function findDisallowedRosterName(
   text: string,
@@ -195,6 +164,12 @@ export function validateCommentary(
   const claimMatch = CLAIM_REGEX.exec(text);
   if (claimMatch) {
     return { ok: false, reason: `claim_word:${claimMatch[0].toLowerCase()}` };
+  }
+
+  const category = ballToBankCategory(ball);
+  const detailHit = findBannedDetail(text, category);
+  if (detailHit) {
+    return { ok: false, reason: `banned_detail:${detailHit}` };
   }
 
   const hasWicketWord = WICKET_REGEX.test(text);

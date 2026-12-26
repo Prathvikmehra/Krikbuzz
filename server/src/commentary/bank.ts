@@ -64,11 +64,11 @@ function hashCategory(cat: string): number {
 
 export function fillBankPlaceholders(templateLine: string, ball: BallDto): string {
   const overLabel = `${ball.over}.${ball.delivery}`;
-  const outName = ball.playerOut ?? ball.batter;
+  const dismissedName = ball.playerOut ?? ball.batter;
   return templateLine
     .replace(/\{batter\}/g, ball.batter)
     .replace(/\{bowler\}/g, ball.bowler)
-    .replace(/\{out\}/g, outName)
+    .replace(/\{dismissed\}/g, dismissedName)
     .replace(/\{over\}/g, overLabel)
     .replace(/\s+/g, ' ')
     .trim();

@@ -89,9 +89,9 @@ function extraTemplate(ball: BallDto): string {
       }
       if (ball.runsBat === 6) {
         return pickVariant(ball.seq, [
-          `SIX off a no-ball! ${ball.batter} launches ${ball.bowler} over the ropes, ${ball.totalRuns} (${over}).`,
+          `SIX off a no-ball! ${ball.batter} launches ${ball.bowler} cleanly over the fence, ${ball.totalRuns} (${over}).`,
           `No-ball and SIX! ${ball.batter} punishes ${ball.bowler} for ${ball.totalRuns} on ${over}.`,
-          `Into the stands off a no-ball! ${ball.batter} takes ${ball.totalRuns} off ${ball.bowler} (${over}).`
+          `Cleared it all off a no-ball! ${ball.batter} takes ${ball.totalRuns} off ${ball.bowler} (${over}).`
         ]);
       }
       if (ball.runsBat > 0) {
@@ -151,19 +151,19 @@ export function templateCommentary(ball: BallDto, _roster?: readonly string[]): 
         text = pickVariant(ball.seq, [
           `Crisp placement by ${ball.batter} for 2 runs off ${ball.bowler} (${over}).`,
           `Good running! ${ball.batter} comes back for 2 runs off ${ball.bowler} on ${over}.`,
-          `Driven into the deep by ${ball.batter}, comfortable 2 runs off ${ball.bowler} (${over}).`
+          `Placed cleanly into the gap by ${ball.batter}, comfortable 2 runs off ${ball.bowler} (${over}).`
         ]);
         break;
       case 3:
         text = pickVariant(ball.seq, [
-          `Great hustle! ${ball.batter} pushes ${ball.bowler} deep for 3 runs (${over}).`,
+          `Great hustle! ${ball.batter} sends ${ball.bowler} through the gap for 3 runs (${over}).`,
           `Timed nicely by ${ball.batter}, sprinting through for 3 off ${ball.bowler} (${over}).`,
-          `Pulled back near the rope, ${ball.batter} takes 3 runs off ${ball.bowler} on ${over}.`
+          `Cut off just inside the fence, ${ball.batter} takes 3 runs off ${ball.bowler} on ${over}.`
         ]);
         break;
       case 4:
         text = pickVariant(ball.seq, [
-          `FOUR! ${ball.batter} cracks it through the covers off ${ball.bowler} (${over}).`,
+          `FOUR! ${ball.batter} cracks ${ball.bowler} cleanly to the boundary (${over}).`,
           `Cracking shot! ${ball.batter} dispatches ${ball.bowler} for FOUR on ${over}.`,
           `Pure timing from ${ball.batter}! Races away for FOUR off ${ball.bowler} (${over}).`
         ]);
