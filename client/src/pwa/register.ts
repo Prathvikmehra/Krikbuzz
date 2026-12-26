@@ -20,6 +20,7 @@ export function useServiceWorkerUpdate(): {
     }
 
     let active = true;
+    let hasController = Boolean(navigator.serviceWorker.controller);
 
     const markWaiting = (worker: ServiceWorker | null): void => {
       if (!worker || !active) return;
@@ -29,7 +30,11 @@ export function useServiceWorkerUpdate(): {
 
     const onControllerChange = (): void => {
       dispatch({ type: 'controller_changed' });
-      if (!reloadingRef.current) {
+      const prevController = hasController;
+      hasController = Boolean(navigator.serviceWorker.controller);
+      // Only reload when replacing an existing controller (explicit SKIP_WAITING update);
+      // first-install clients.claim() must not interrupt the user's current form or focus.
+      if (prevController && !reloadingRef.current) {
         reloadingRef.current = true;
         window.location.reload();
       }
