@@ -164,3 +164,18 @@ Phrasebook lines in `bank.generated.json` contain zero digits, zero scores, zero
 ## Quota accounting across environments
 
 Free-tier Gemini and Groq quotas apply per provider API key, whereas `llm_usage` rows live in each environment's own PostgreSQL database. A local developer server with `LLM_ENABLED=true` and `SIM_AUTOSTART=true` would silently consume production's shared ~700 daily calls while recording them only in the local database. Therefore `.env.example` sets `LLM_ENABLED=false` locally (degrading cleanly to rules-only ASCII moderation, phrasebook commentary, rule/template Ask, and template summaries), and all diagnostic scripts require an explicit `--real` flag that enables `LLM_ENABLED=true` in-process and persists usage deltas to PostgreSQL when `DATABASE_URL` is configured. For live demos, `POST /api/admin/commentary-boost` stores a shared Postgres expiry timestamp (`commentary_boost`) so all server instances temporarily switch `'demo'` to `'all'` mode and lift the hourly cap while still honoring `COMMENTARY_LLM_DAILY_MAX` and per-lane daily limits.
+
+## Service worker strategy and what is never cached
+
+`server/public/sw.js` is built by `scripts/build-sw.mjs` from `client/sw/sw.template.js` + pure routing rules (`client/sw/routing.js`):
+- **Never intercepted**: non-`GET` methods, `/ws`, `/api/auth/*`, `/api/admin/*`, `/api/push/*`, any request carrying an `Authorization` header, and cross-origin requests.
+- **Strategies**: navigations (`mode === 'navigate'`) use network-first (`3 s` timeout) falling back to cached `index.html`; `/assets/*`, icons, and `/manifest.webmanifest` use cache-first; `/sw.js` and volatile API endpoints (`/api/matches/:id/balls`, `/chat`, `/ask`, `/predictions`, `/api/status`, `/api/health`) are strictly `network-only` and never written to Cache Storage.
+- **Runtime scorecard cache**: `GET /api/matches`, `/api/matches/:id/state`, `/api/matches/:id/summaries`, and `/api/matches/:id/leaderboard` use network-first (`4 s` timeout), storing at most 30 entries stamped with `x-sw-cached-at`; offline fallback responses inject `x-sw-cache: hit` so the client UI shows the stale banner and refreshes automatically when connectivity returns.
+
+## Push: why only the inserting instance sends, cooldowns
+
+Wicket notifications are triggered inside `registerOnBallCommitted` in `server/src/index.ts`, which executes exclusively on the single leader instance whose PostgreSQL transaction actually committed `wicket = true` (never on peer instances receiving the ball via Redis pub/sub). Because `pushWicket(dto)` queues asynchronously with its own bounded queue and chunks of 25 via `Promise.allSettled`, push provider latency never blocks `advanceMatch()` or WebSocket broadcast. Each subscription enforces a `30 s` cooldown and `40/day` UTC cap directly in PostgreSQL (`push_subscriptions`), and `/api/push/test` adds a `20 s` cooldown alongside `10/min` IP rate limits. HTTP `404`/`410` responses prune stale endpoints immediately, and `5` consecutive errors auto-delete dead endpoints.
+
+## Voice: client-side only
+
+Voice Ask-the-match runs 100% inside the browser: `SpeechRecognition` / `webkitSpeechRecognition` streams interim dictation locally into the Ask input, submits the resulting plain text through the exact same grounded `POST /api/matches/:id/ask` pipeline as typed questions, and optionally reads validated text answers via `speechSynthesis`. Zero audio blobs or streams ever leave the browser for Krikbuzz servers.

@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authentication & role-based access, deterministic cricket scoring engine, leader-elected live ball simulator, native WebSocket hub with gap-free replay, over predictions & leaderboard, moderated fan chat, grounded AI ball commentary, innings summaries, Ask-the-match, and a mobile-first React 18 web client.
+Real-time cricket match centre (Day 4C of 5): PostgreSQL persistence, Redis multi-instance pub/sub + gap healing, JWT authentication & role-based access, deterministic cricket scoring engine, leader-elected live ball simulator, native WebSocket hub with gap-free replay, over predictions & leaderboard, moderated fan chat, grounded AI ball commentary, innings summaries, voice & text Ask-the-match, PWA offline scorecard, Web Push wicket alerts, and run-rate worm chart.
 
 ## Quick Start
 
@@ -71,6 +71,9 @@ Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authen
 | `COMMENTARY_WARM_SECONDS` | No | `120` | Seconds a match stays warm after an HTTP read without WebSockets |
 | `COMMENTARY_QUEUE_MAX` | No | `8` | Max queued/active commentary LLM tasks before phrasebook fallback |
 | `COMMENTARY_CONCURRENCY` | No | `2` | Max concurrent commentary LLM requests |
+| `VAPID_PUBLIC_KEY` | Push: Yes | — | Public VAPID key (`npm run vapid`); push stays disabled when any VAPID var is missing |
+| `VAPID_PRIVATE_KEY` | Push: Yes | — | Private VAPID key kept server-only |
+| `VAPID_SUBJECT` | Push: Yes | — | Contact URI (`mailto:...`) for Web Push services |
 
 ## LLM Quotas & Commentary Tiers
 
@@ -124,7 +127,9 @@ Live commentary and committed phrasebook lines share one strict validator reject
 - `npm run askcheck -- --real "<question>"`: runs Ask-the-match against the live DB + real LLM lanes
 - `npm run bank:generate -- --real`: generates/resumes `server/src/commentary/bank.generated.json` via real LLMs (max 25 calls, >=7s apart)
 - `npm run bank:audit`: offline audit/migration of `bank.generated.json` against placeholder, `BANNED_DETAIL`, and grammar rules
+- `npm run bank:remove -- "<line>"`: permanently blacklists a line in `bank.removed.json` and removes it from `bank.generated.json`
 - `npm run bank:review`: prints and validates every phrasebook category in `bank.generated.json`
+- `npm run vapid`: generates a fresh `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` pair for Web Push wicket alerts
 
 ## API Reference
 
@@ -153,6 +158,10 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | `POST /api/matches/:id/ask` | Optional | `{ "question": "Who is the top scorer?" }` | `200 { "answer": "...", "intent": "top_scorer", "grounded": true, "refused": false, "basedOn": "Game 1 ball data (4.2 overs)" }` |
 | `GET /api/matches/:id/ask/suggestions` | Public | — | `200 { "suggestions": ["What is the current score?", ...] }` |
 | `GET /api/matches/:id/summaries` | Public | `?gameNo=1` | `200 { "summaries": [{ "matchId", "gameNo", "innings", "headline", "highlights": [...], "source": "template"\|"llm" }] }` |
+| `GET /api/push/config` | Public | — | `200 { "enabled": true\|false, "publicKey": "..." \| null }` |
+| `POST /api/push/subscribe` | Optional | `{ "matchId": "demo", "subscription": { "endpoint", "keys": { "p256dh", "auth" } } }` | `201 { "ok": true }` (10/min per IP) |
+| `DELETE /api/push/subscribe` | Public | `{ "endpoint": "https://..." }` | `200 { "ok": true }` |
+| `POST /api/push/test` | Public | `{ "endpoint": "https://..." }` | `200 { "ok": true }` (20s endpoint cooldown, 10/min per IP) |
 
 Each `BallDto` in `/state`, `/balls`, and live WebSocket `ball` messages includes `commentary` (`string | null`) and `commentarySource` (`"template" | "llm" | "bank" | null`).
 
@@ -239,7 +248,28 @@ BASE_URL=https://<your-host> CLIENTS=60 DURATION=60 node scripts/cluster-check.m
 
 ## Judge access
 
-Demo admin: <<fill in before submission>>
+Demo admin: seeded automatically on boot from `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables (default local `.env.example`: `admin@krikbuzz.local`; never hardcode production credentials in git). Live match id: `demo`.
+
+## PWA Offline Checklist
+
+- Build (`npm run build`) generates `server/public/sw.js` with `BUILD_ID`, precached shell/manifest/icons/assets, and serves `/sw.js` (`Cache-Control: no-cache`) and `/manifest.webmanifest` (`application/manifest+json`).
+- Load a live match once online, then switch Chrome DevTools -> **Network -> Offline**: reloading navigates to the cached app shell, renders the match list and Scorecard tab cleanly from cached `/state` (`x-sw-cache: hit`, `x-sw-cached-at`), and displays the `"Offline: showing the scorecard saved at HH:MM..."` banner until connectivity returns.
+- Re-enabling **No throttling** automatically refetches `/state`, clears the offline banner, and resumes live WebSocket updates; new SW builds surface `"New version available: Update"`.
+
+## Voice Ask-the-match Notes
+
+- Uses the browser's native Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) for `en-IN` / `hi-IN` dictation and `speechSynthesis` for optional `"Read answers aloud"` playback (remembered in `localStorage`).
+- **Browser support & privacy**: works in Chrome and Edge on desktop/Android (and Safari where supported); Firefox and unsupported browsers hide the mic button and show a short browser-support note. Audio is processed strictly by the browser's speech service (`"Your browser's speech service converts your voice to text; Krikbuzz only receives the text."`); zero audio bytes ever hit our server.
+
+## Web Push Wicket Alerts Setup
+
+- Generate VAPID keys once with `npm run vapid` and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (`mailto:...`). If any key is unset, `/api/push/config` returns `{ enabled: false, publicKey: null }` and the UI hides the alert control.
+- **Cooldown & caps**: `pushWicket` queues wicket balls asynchronously, enforcing a `30 s` cooldown and `40` alerts/day cap per subscription (`push_subscriptions`), chunking sends in batches of `25` with automatic deletion on `404`/`410` or `5` consecutive errors; `/api/push/test` has a `20 s` endpoint cooldown and `/subscribe` + `/test` are limited to `10/min` per IP.
+- **iOS note**: Safari on iOS requires installing the PWA first (`Share -> Add to Home Screen`) before `PushManager` / `Notification` alerts can be enabled.
+
+## Run-Rate Worm Chart
+
+- Appears at the top of the **Scorecard** tab (`WormChart.tsx` + pure `wormSeries(state)`): plots cumulative runs at each over (`0..oversLimit`) with solid lines + circle markers for innings 1, dashed lines + square markers for innings 2, dotted target line during chases, labelled `W` wicket markers, a screen-reader `role="img"` summary (`aria-labelledby`), and a collapsible `<details>Show data table</details>` view with zero animation (`prefers-reduced-motion`).
 
 ## Seq and Replay Design
 
