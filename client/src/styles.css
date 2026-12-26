@@ -863,3 +863,110 @@ td.num {
 .push-feedback {
   font-size: 0.85rem;
 }
+
+.worm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+  margin-bottom: 0.5rem;
+}
+
+.worm-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.worm-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.worm-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.worm-axis-line {
+  stroke: var(--border);
+  stroke-width: 1.2;
+}
+
+.worm-axis-text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.worm-line-1 {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.worm-dot-1 {
+  fill: var(--accent);
+}
+
+.worm-line-2 {
+  stroke: var(--four-bg);
+  stroke-width: 2.5;
+  stroke-dasharray: 7 4;
+}
+
+.worm-dot-2 {
+  fill: var(--four-bg);
+}
+
+.worm-target-line {
+  stroke: var(--warn-bg);
+  stroke-width: 1.8;
+  stroke-dasharray: 2 4;
+}
+
+.worm-target-label {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.worm-wicket-circle {
+  fill: var(--wicket-bg);
+}
+
+.worm-wicket-text {
+  fill: var(--wicket-text);
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.worm-wicket-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--wicket-bg);
+  color: var(--wicket-text);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.worm-table-details {
+  margin-top: 0.65rem;
+  font-size: 0.9rem;
+}
+
+.worm-table-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .worm-svg * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

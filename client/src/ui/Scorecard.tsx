@@ -2,14 +2,17 @@
  * Full batting, bowling, extras, and fall-of-wickets scorecard for one or both innings.
  * Powered directly by the shared MatchState computed by the domain scoring engine.
  */
-import { InningsScore, MatchState } from '@domain/types';
+import { BallDto, InningsScore, MatchState } from '@domain/types';
 import { InningsSummaryItem } from '../api';
 import { SummaryCard } from './SummaryCard';
+import { WormChart } from './WormChart';
 
 interface ScorecardProps {
   battingFirst: string;
   battingSecond: string;
   matchState: MatchState;
+  balls?: readonly BallDto[];
+  oversLimit?: number;
   summaries?: InningsSummaryItem[];
 }
 
@@ -111,12 +114,21 @@ export function Scorecard({
   battingFirst,
   battingSecond,
   matchState,
+  balls = [],
+  oversLimit = 10,
   summaries = []
 }: ScorecardProps) {
   const inn1Summary = summaries.find((s) => s.innings === 1);
   const inn2Summary = summaries.find((s) => s.innings === 2);
   return (
     <div>
+      <WormChart
+        balls={balls}
+        oversLimit={oversLimit}
+        battingFirst={battingFirst}
+        battingSecond={battingSecond}
+        matchState={matchState}
+      />
       <InningsTable
         teamName={battingFirst}
         innings={matchState.innings1}

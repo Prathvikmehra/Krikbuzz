@@ -170,6 +170,8 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
                 battingFirst={battingFirst}
                 battingSecond={battingSecond}
                 matchState={matchState}
+                balls={balls}
+                oversLimit={match.oversLimit}
                 summaries={summaries}
               />
             ) : null}
