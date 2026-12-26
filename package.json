@@ -20,6 +20,9 @@
     "bank:remove": "npm --prefix server run bank:remove --",
     "vapid": "npm --prefix server run vapid",
     "db:stats": "npm --prefix server run db:stats",
-    "db:clean": "npm --prefix server run db:clean --"
+    "db:clean": "npm --prefix server run db:clean --",
+    "e2e:install": "npm --prefix e2e install && npm --prefix e2e exec playwright install chromium",
+    "e2e": "npm --prefix e2e test",
+    "secret-scan": "node scripts/secret-scan.mjs"
   }
 }
