@@ -3,6 +3,7 @@
  * Handles SIGINT and SIGTERM gracefully by closing sockets, stopping simulator, releasing locks, and closing DB.
  */
 import { createApp } from './app';
+import { PgBoostStore } from './commentary/boostRepo';
 import { CommentaryService } from './commentary/service';
 import { WarmMatchTracker } from './commentary/warm';
 import { loadConfig } from './config';
@@ -25,10 +26,12 @@ async function main(): Promise<void> {
   const llmRouter = createLlmRouterFromConfig(config);
   await llmRouter.initPersistence();
   const warmTracker = new WarmMatchTracker(config.COMMENTARY_WARM_SECONDS);
+  const boostStore = new PgBoostStore();
   const commentaryService = new CommentaryService(llmRouter, warmTracker, {
     queueMax: config.COMMENTARY_QUEUE_MAX,
     concurrency: config.COMMENTARY_CONCURRENCY,
-    mode: config.COMMENTARY_MODE
+    mode: config.COMMENTARY_MODE,
+    boostStore
   });
   const summaryService = new SummaryService(llmRouter, warmTracker);
 
@@ -37,7 +40,7 @@ async function main(): Promise<void> {
     summaryService.onBallCommitted(ball, meta);
   });
 
-  const app = createApp(config, { llmRouter, warmTracker });
+  const app = createApp(config, { llmRouter, warmTracker, boostStore });
   logger.info(describeLlmConfig(config), 'LLM provider configuration');
   const server = app.listen(config.PORT, () => {
     logger.info({ port: config.PORT, env: config.NODE_ENV }, 'Krikbuzz server listening');

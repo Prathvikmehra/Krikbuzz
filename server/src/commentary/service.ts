@@ -9,6 +9,7 @@ import { logger } from '../logger';
 import { roomBus } from '../rooms/roomBus';
 import { getSquad } from '../sim/squads';
 import { bankCommentary, CommentaryBankFile } from './bank';
+import { BoostStore } from './boostRepo';
 import { buildCommentaryPrompt } from './prompt';
 import { templateCommentary } from './template';
 import { validateCommentary } from './validate';
@@ -31,6 +32,7 @@ export interface CommentaryServiceOptions {
   concurrency?: number;
   mode?: CommentaryMode;
   bankOverride?: CommentaryBankFile | null;
+  boostStore?: BoostStore;
 }
 
 export function firstThreeWordsKey(line: string): string {
@@ -48,6 +50,7 @@ export class CommentaryService {
   private readonly concurrency: number;
   private readonly mode: CommentaryMode;
   private readonly bankOverride?: CommentaryBankFile | null;
+  private readonly boostStore?: BoostStore;
   private activeLlm = 0;
   private queuedLlm = 0;
   private readonly waiting: Array<() => void> = [];
@@ -65,6 +68,7 @@ export class CommentaryService {
     this.concurrency = Math.max(1, options.concurrency ?? 2);
     this.mode = options.mode ?? 'moments';
     this.bankOverride = options.bankOverride;
+    this.boostStore = options.boostStore;
   }
 
   onBallCommitted(ball: BallDto): void {
@@ -77,9 +81,9 @@ export class CommentaryService {
     return this.activeLlm + this.queuedLlm;
   }
 
-  isMomentBall(ball: BallDto): boolean {
-    if (this.mode === 'bank') return false;
-    if (this.mode === 'all') return true;
+  isMomentBall(ball: BallDto, effectiveMode: CommentaryMode = this.mode): boolean {
+    if (effectiveMode === 'bank') return false;
+    if (effectiveMode === 'all') return true;
 
     // 'moments' default: wickets and sixes always qualify; fours and noballs only with >=50% hourly headroom.
     if (ball.wicket || ball.runsBat === 6) {
@@ -89,6 +93,16 @@ export class CommentaryService {
       return this.router.getHourlyRemainingRatio('commentary') >= 0.5;
     }
     return false;
+  }
+
+  private async isDemoBoostActive(matchId: string): Promise<boolean> {
+    if (matchId !== 'demo' || !this.boostStore) return false;
+    try {
+      const status = await this.boostStore.getBoostStatus('demo');
+      return status.active;
+    } catch {
+      return false;
+    }
   }
 
   private isRepeatedOpening(matchId: string, candidate: string): boolean {
@@ -192,11 +206,13 @@ export class CommentaryService {
     ball: BallDto
   ): Promise<{ text: string; source: CommentarySource; published: boolean }> {
     const roster = await this.getRosterForMatch(ball);
+    const boosted = await this.isDemoBoostActive(ball.matchId);
+    const effectiveMode: CommentaryMode = boosted ? 'all' : this.mode;
     const shouldTryLlm =
-      this.isMomentBall(ball) &&
+      this.isMomentBall(ball, effectiveMode) &&
       this.warm.isWarm(ball.matchId) &&
       this.router.hasAvailableProvider('commentary') &&
-      this.router.hasBudget('commentary') &&
+      this.router.hasBudget('commentary', boosted) &&
       this.pendingQueueSize < this.queueMax;
 
     let text: string;
@@ -213,11 +229,18 @@ export class CommentaryService {
         llmCandidate = await this.runWithSlot(async () => {
           this.queuedLlm = Math.max(0, this.queuedLlm - 1);
           const prompt = buildCommentaryPrompt(ball);
-          const res = await this.router.complete('commentary', prompt);
+          const res = await this.router.complete('commentary', prompt, {
+            bypassHourlyCap: boosted
+          });
           if (!res.ok) {
+            const laneSummary = res.laneOutcomes.map((o) => `${o.lane}:${o.outcome}`);
+            logger.debug(
+              { reason: res.reason, laneOutcomes: laneSummary, matchId: ball.matchId, seq: ball.seq },
+              'Commentary live LLM attempt fell back to phrasebook'
+            );
             this.logThrottledWarn(
               `commentary:${res.reason}`,
-              { reason: res.reason, matchId: ball.matchId },
+              { reason: res.reason, laneOutcomes: laneSummary, matchId: ball.matchId },
               'Commentary LLM unavailable; falling back to phrasebook'
             );
             return null;
@@ -226,16 +249,34 @@ export class CommentaryService {
           const verdict = validateCommentary(trimmed, ball, roster);
           if (!verdict.ok) {
             this.router.recordValidationFailure('commentary');
+            const laneSummary = [
+              ...res.laneOutcomes.filter((o) => o.lane !== res.lane).map((o) => `${o.lane}:${o.outcome}`),
+              `${res.lane}:attempted:validation`
+            ];
             logger.debug(
-              { reason: verdict.reason, excerpt: trimmed.slice(0, 60), seq: ball.seq },
+              {
+                reason: verdict.reason,
+                laneOutcomes: laneSummary,
+                excerpt: trimmed.slice(0, 60),
+                seq: ball.seq
+              },
               'Commentary LLM output failed validation'
             );
             return null;
           }
           if (this.isRepeatedOpening(ball.matchId, trimmed)) {
             this.router.recordValidationFailure('commentary');
+            const laneSummary = [
+              ...res.laneOutcomes.filter((o) => o.lane !== res.lane).map((o) => `${o.lane}:${o.outcome}`),
+              `${res.lane}:attempted:validation`
+            ];
             logger.debug(
-              { reason: 'repetition', excerpt: trimmed.slice(0, 60), seq: ball.seq },
+              {
+                reason: 'repetition',
+                laneOutcomes: laneSummary,
+                excerpt: trimmed.slice(0, 60),
+                seq: ball.seq
+              },
               'Commentary LLM output repeated recent opening; falling back to phrasebook'
             );
             return null;

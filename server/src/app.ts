@@ -10,6 +10,8 @@ import { AskRouterDeps, createAskRouter } from './ask/routes';
 import { AskService } from './ask/service';
 import { createAuthRouter } from './auth/routes';
 import { ChatRouterDeps, createChatRouter } from './chat/routes';
+import { BoostStore, PgBoostStore } from './commentary/boostRepo';
+import { createAdminBoostRouter } from './commentary/boostRoutes';
 import { WarmMatchTracker } from './commentary/warm';
 import { AppConfig } from './config';
 import { AppError, errorMiddleware } from './http/errors';
@@ -22,6 +24,7 @@ import { createSummaryRouter } from './summary/routes';
 export interface AppDeps extends ChatRouterDeps {
   llmRouter?: LlmRouter;
   warmTracker?: WarmMatchTracker;
+  boostStore?: BoostStore;
   ask?: AskRouterDeps;
 }
 
@@ -29,6 +32,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
   const app = express();
   const llmRouter = deps.llmRouter ?? createLlmRouterFromConfig(config);
   const warmTracker = deps.warmTracker ?? new WarmMatchTracker(config.COMMENTARY_WARM_SECONDS);
+  const boostStore = deps.boostStore ?? new PgBoostStore();
 
   // Render and reverse proxies set X-Forwarded-For; trust the first hop for accurate req.ip.
   app.set('trust proxy', 1);
@@ -61,12 +65,21 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
     res.json({ status: 'ok' });
   });
 
-  app.get('/api/status', (_req, res) => {
+  app.get('/api/status', async (_req, res) => {
+    let boost = { active: false, until: null as string | null };
+    try {
+      boost = await boostStore.getBoostStatus('demo');
+    } catch {
+      // Fall back cleanly if called without DB initialized.
+    }
     res.json({
       status: 'ok',
-      llm: llmRouter.getPublicStatus()
+      llm: llmRouter.getPublicStatus(),
+      boost
     });
   });
+
+  app.use('/api/admin', createAdminBoostRouter(config, boostStore));
 
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/matches', createMatchesRouter(config, { warmTracker }));
