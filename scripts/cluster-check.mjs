@@ -1,7 +1,10 @@
 /**
  * Multi-instance live verification script using Node 22 built-in fetch and WebSocket.
- * Verifies cross-instance ball spread (<1s), zero gaps/dupes, cross-instance chat, reconnect replay, and HTTP load balancing.
+ * Verifies cross-instance ball spread (<1s), zero gaps/dupes, cross-instance chat, rate limits, reconnect replay, and HTTP LB.
  */
+import http from 'node:http';
+import https from 'node:https';
+
 const rawBaseUrl = process.env.BASE_URL || 'http://localhost:3000';
 const baseUrl = rawBaseUrl.replace(/\/+$/, '');
 const wsBase = baseUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
@@ -19,6 +22,57 @@ function pass(name, detail = '') {
 function fail(name, reason) {
   failed += 1;
   console.error(`FAIL  ${name}: ${reason}`);
+}
+
+function postJsonNoKeepAlive(targetUrl, token, payloadObj) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const bodyText = JSON.stringify(payloadObj);
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const headers = {
+      'Content-Type': 'application/json',
+      'Content-Length': String(Buffer.byteLength(bodyText)),
+      Connection: 'close'
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const req = transport.request(
+      parsed,
+      {
+        method: 'POST',
+        agent: false,
+        headers
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let body = null;
+          try {
+            body = JSON.parse(raw);
+          } catch {
+            body = null;
+          }
+          const instHeader = res.headers['x-instance-id'];
+          const instanceId =
+            typeof instHeader === 'string' && instHeader.trim().length > 0
+              ? instHeader.trim()
+              : 'missing';
+          resolve({
+            status: res.statusCode ?? 0,
+            instanceId,
+            body,
+            raw
+          });
+        });
+      }
+    );
+    req.on('error', reject);
+    req.write(bodyText);
+    req.end();
+  });
 }
 
 function connectSocket(since = null) {
@@ -346,6 +400,63 @@ async function main() {
 
     r1.ws.close();
     r2.ws.close();
+  }
+
+  // 5. Cross-instance shared rate-limit check (8 requests, agent:false + Connection:close)
+  const rlEmail = `clusterrl-${Date.now()}-${Math.floor(Math.random() * 1000)}@example.com`;
+  const rlSignup = await postJsonNoKeepAlive(`${baseUrl}/api/auth/signup`, null, {
+    email: rlEmail,
+    password: 'ClusterPass123!',
+    name: 'Rate Limit Checker'
+  });
+  if (rlSignup.status !== 201 || !rlSignup.body?.token) {
+    fail(
+      'Cross-instance shared rate-limit signup',
+      `status=${rlSignup.status} body=${rlSignup.raw}`
+    );
+  } else {
+    const rlToken = rlSignup.body.token;
+    const rlResults = [];
+    console.log('\nShared rate-limit check (8 sequential POSTs with Connection: close):');
+    for (let i = 1; i <= 8; i++) {
+      const r = await postJsonNoKeepAlive(`${baseUrl}/api/matches/demo/chat`, rlToken, {
+        text: 'Great match everyone, what a game'
+      });
+      rlResults.push(r);
+      console.log(`  req#${i} status=${r.status} X-Instance-Id=${r.instanceId}`);
+    }
+
+    const ok201 = rlResults.filter((r) => r.status === 201).length;
+    const limited429 = rlResults.filter((r) => r.status === 429).length;
+    const rlInstances = new Set(
+      rlResults.map((r) => r.instanceId).filter((id) => id && id !== 'missing')
+    );
+
+    if (ok201 > 5) {
+      fail(
+        'Cross-instance shared rate-limit',
+        `limiter is per-instance: Redis limiter not active (ok201=${ok201}, limited429=${limited429}, instances=${Array.from(rlInstances).join(',')})`
+      );
+    } else if (ok201 === 5 && limited429 === 3) {
+      if (rlInstances.size < 2) {
+        console.log(
+          `INCONCLUSIVE  Cross-instance shared rate-limit: fewer than 2 distinct instance ids answered (${Array.from(rlInstances).join(',') || 'none'})`
+        );
+      } else {
+        pass(
+          'Cross-instance shared rate-limit (5x201, 3x429)',
+          `instances=${Array.from(rlInstances).join(', ')}`
+        );
+      }
+    } else {
+      const unexpected = rlResults
+        .map((r, idx) => `#${idx + 1}:${r.status}(${r.raw.slice(0, 80)})`)
+        .join('; ');
+      fail(
+        'Cross-instance shared rate-limit',
+        `expected 5x201 + 3x429, got ok201=${ok201} limited429=${limited429} details=[${unexpected}]`
+      );
+    }
   }
 
   for (const s of sockets) {
