@@ -98,6 +98,7 @@ export interface PublicLlmStatus {
     usedToday: number;
     capToday: number | null;
   }>;
+  providersEnabledPerPurpose: Record<LlmPurpose, string[]>;
 }
 
 export interface LlmRouterOptions {
@@ -460,6 +461,12 @@ export class LlmRouter {
 
   getPublicStatus(): PublicLlmStatus {
     const snap = this.llmStats();
+    const providersEnabledPerPurpose = {
+      moderation: this.enabled ? this.getConfiguredOrder('moderation') : [],
+      commentary: this.enabled ? this.getConfiguredOrder('commentary') : [],
+      ask: this.enabled ? this.getConfiguredOrder('ask') : [],
+      summary: this.enabled ? this.getConfiguredOrder('summary') : []
+    };
     return {
       enabled: this.enabled,
       lanes: this.laneOrderList.map((id) => ({
@@ -472,7 +479,8 @@ export class LlmRouter {
         name: p,
         usedToday: snap.purposes[p].dailyUsed,
         capToday: snap.purposes[p].dailyMax
-      }))
+      })),
+      providersEnabledPerPurpose
     };
   }
 
@@ -845,6 +853,12 @@ export function buildLanesFromConfig(config: AppConfig): LaneConfig[] {
   return lanes;
 }
 
+function scaledAskDailyMax(config: AppConfig): number {
+  const div = Math.max(1, config.INSTANCE_COUNT);
+  if (config.ASK_LLM_DAILY_MAX === 0) return 0;
+  return Math.max(1, Math.floor(config.ASK_LLM_DAILY_MAX / div));
+}
+
 export function describeLlmConfig(config: AppConfig): Record<string, unknown> {
   const enabledLanes = new Set<string>(buildLanesFromConfig(config).map((l) => l.id));
   const enabledFor = (rawOrder: string) =>
@@ -891,7 +905,7 @@ export function describeLlmConfig(config: AppConfig): Record<string, unknown> {
       ask: {
         lanes: enabledFor(config.LLM_ORDER_ASK),
         priority: PURPOSE_PRIORITY.ask,
-        dailyMax: config.ASK_LLM_DAILY_MAX
+        dailyMax: scaledAskDailyMax(config)
       },
       summary: {
         lanes: enabledFor(config.LLM_ORDER_SUMMARY),
@@ -918,7 +932,7 @@ export function createLlmRouterFromConfig(
     dailyMax: {
       moderation: config.MODERATION_LLM_DAILY_MAX,
       commentary: config.COMMENTARY_LLM_DAILY_MAX,
-      ask: config.ASK_LLM_DAILY_MAX,
+      ask: scaledAskDailyMax(config),
       summary: config.SUMMARY_LLM_DAILY_MAX
     },
     hourlyMax: {

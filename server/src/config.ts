@@ -2,6 +2,7 @@
  * Environment configuration loader and validator using zod.
  * Fails fast on startup with a clear error message if required variables are missing or invalid.
  */
+import crypto from 'crypto';
 import path from 'path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
@@ -42,7 +43,21 @@ const envSchema = z
     RETAIN_GAMES: z.coerce.number().int().min(1).default(5),
     WS_MAX_CONNECTIONS: z.coerce.number().int().min(1).default(5000),
     WS_RING_SIZE: z.coerce.number().int().min(1).default(500),
+    REDIS_URL: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v))
+      .refine((v) => v === undefined || /^rediss?:\/\//i.test(v), {
+        message: 'REDIS_URL must start with redis:// or rediss://'
+      }),
+    INSTANCE_ID: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : process.env.RENDER_INSTANCE_ID?.trim() || crypto.randomUUID())),
     INSTANCE_COUNT: z.coerce.number().int().min(1).default(1),
+    CLUSTER_RECONCILE_MS: z.coerce.number().int().min(50).default(5000),
     LLM_ENABLED: boolString.default(true),
     GROQ_API_KEY: z
       .string()
