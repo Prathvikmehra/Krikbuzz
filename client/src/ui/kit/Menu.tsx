@@ -92,11 +92,6 @@ export function Menu({
     }
 
     const active = document.activeElement as HTMLElement | null;
-    // Allow Horizontal/Vertical radio arrow keys inside radiogroup unless vertical Up/Down leaves.
-    if (active?.getAttribute('role') === 'radio' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      return;
-    }
-
     const items = getFocusableElements(panelRef.current);
     if (items.length === 0) return;
     const idx = active ? items.indexOf(active) : -1;

@@ -1,11 +1,12 @@
 /**
- * Top-level React application shell wrapped in AuthProvider with hash routing.
- * Renders Home, Match Centre, Login, or Signup inside accessible landmarks.
+ * Top-level React application shell wrapped in ThemeProvider and AuthProvider with hash routing.
+ * Renders the sticky header, page main landmark, and honest simulated-match footer.
  */
 import { useEffect } from 'react';
 import { AuthProvider } from './auth/AuthContext';
 import { useMatchFeed } from './feed/useMatchFeed';
 import { useHashRoute } from './router';
+import { ThemeProvider } from './theme/ThemeContext';
 import { Header } from './ui/Header';
 import { LoginPage } from './ui/LoginPage';
 import { MatchList } from './ui/MatchList';
@@ -16,7 +17,7 @@ function MatchView({ matchId }: { matchId: string }) {
   const feed = useMatchFeed(matchId);
   return (
     <>
-      <Header connectionStatus={feed.status} />
+      <Header connectionStatus={feed.status} matchId={matchId} />
       <main id="main-content" className="main-container">
         <MatchPage matchId={matchId} feed={feed} />
       </main>
@@ -58,14 +59,19 @@ function AppRoutes() {
           </main>
         </>
       )}
+      <footer className="site-footer">
+        Demo match is simulated: a new ball every 2.5 seconds, looping forever.
+      </footer>
     </div>
   );
 }
 
 export function App() {
   return (
-    <AuthProvider>
-      <AppRoutes />
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

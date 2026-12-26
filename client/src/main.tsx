@@ -1,10 +1,14 @@
 /**
- * Client entry point mounting the React 18 application and global styles.
+ * Client entry point mounting the React 18 app with self-hosted Night Match tokens and CSS layers.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import './styles/fonts.css';
+import './styles/tokens.css';
+import './styles/base.css';
+import './styles/components.css';
+import './styles/layout.css';
 import { App } from './App';
-import './styles.css';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {

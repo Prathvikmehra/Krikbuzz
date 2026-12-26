@@ -161,7 +161,7 @@ export function WicketAlertsControl({ matchId }: WicketAlertsControlProps) {
   };
 
   return (
-    <div className="push-control" aria-label="Wicket alerts">
+    <div className="menu-section push-control" aria-label="Wicket alerts">
       {panelState === 'unsupported' ? (
         <span className="muted push-note">Wicket alerts not supported in this browser.</span>
       ) : panelState === 'insecure' ? (
