@@ -54,6 +54,7 @@ Real-time cricket match centre (Day 4A of 5): PostgreSQL persistence, JWT authen
 | `GROQ_120B_RPM` / `GROQ_120B_RPD` | No | `8` / `85` | Safety-margined RPM/RPD for `groq-120b` (real: 10 RPM, 100 RPD) |
 | `GEMINI_RPM` / `GEMINI_RPD` | No | `12` / `440` | Safety-margined RPM/RPD for `gemini-lite` (real: 15 RPM, 500 RPD) |
 | `INSTANCE_COUNT` | No | `1` | Divides per-instance RPM buckets cleanly across nodes |
+| `LLM_ENABLED` | No | `true` | Master kill switch (`false` skips all LLM calls cleanly; `.env.example` sets `false` for local dev) |
 | `LLM_ORDER_MODERATION` | No | `gemini-lite,groq-120b,groq-20b` | Lane preference order for chat moderation (`high` priority) |
 | `LLM_ORDER_COMMENTARY` | No | `gemini-lite,groq-20b` | Lane preference order for live ball commentary (`low` priority) |
 | `LLM_ORDER_ASK` | No | `groq-120b,gemini-lite,groq-20b` | Lane preference order for Ask-the-match (`high` priority) |
@@ -80,7 +81,30 @@ Real free-tier limits vs Krikbuzz lane caps (~12% safety margin):
 
 - **Per-purpose daily shares**: `moderation` `250`, `ask` `150`, `summary` `40`, `commentary` `150` (`40/hour`), persisted in Postgres (`llm_usage`) so restarts and multiple instances cannot overspend. Low-priority tasks (`commentary`, `summary`) never take a lane's last 30% per-minute headroom.
 - **When a share is exhausted**: `LlmRouter` never throws and returns `{ ok: false, reason: 'budget' | 'capacity' }`. Commentary drops seamlessly to the AI-written phrasebook (`bank`), Ask skips phrasing past 60% daily usage and answers via deterministic rules/templates, and moderation continues enforcing Layer 1 rules (failing open as `rules_only` for pure ASCII and holding non-Latin text with `503 MODERATION_UNAVAILABLE`).
-- **Commentary `"AI"` pill**: Both `'llm'` (generated live for key moments like wickets, sixes, and budget-permitting fours/no-balls) and `'bank'` (lines from the offline AI-written phrasebook `bank.generated.json`, with `{batter}`/`{bowler}`/`{out}`/`{over}` filled from the ball row by code) carry the accessible `"AI"` (`AI-written commentary`) pill in the live feed; hand-written `'template'` fallbacks show no pill.
+## AI commentary, honestly
+
+Every ball delivery gets one grounded commentary line from a three-tier pipeline that respects real free-tier quotas (~700 total LLM calls/day across Gemini and Groq):
+
+1. **Live LLM (`'llm'`)**: Runs only when `LLM_ENABLED=true`, someone is watching the match (live WebSocket or recent HTTP read), and daily/hourly shares permit. Under default `COMMENTARY_MODE=moments`, live LLM runs only on **wickets** and **sixes** (plus fours/no-balls while `>=50%` of the hourly cap remains).
+2. **AI-written phrasebook (`'bank'`)**: An offline AI-generated, audit-and-human-reviewed phrasebook (`server/src/commentary/bank.generated.json`) across 19 delivery categories. Every line contains **zero digits, zero scores, and zero unverified details**—only placeholders filled from PostgreSQL ball fields in code (`{batter}`, `{bowler}`, `{over}` for normal balls; `{dismissed}`, `{bowler}`, `{over}` for wickets, where `{dismissed}` is always a player name and `{batter}` is disallowed because run-outs can dismiss the non-striker). Each placeholder appears at most once per line.
+3. **Deterministic templates (`'template'`)**: Hand-written baseline fallback if a bank category is unavailable.
+
+Both `'llm'` and `'bank'` lines show the `"AI"` (`AI-written commentary`) pill in the UI; hand-written `'template'` lines show no pill.
+
+### Grounding rules (`BANNED_DETAIL` & validators)
+
+Live commentary and committed phrasebook lines share one strict validator rejecting unverified fielding positions, shot directions, delivery types, venue conditions, and claim words:
+- **Banned detail words** (whole-word, hyphen-normalized): `cover`, `covers`, `point`, `midwicket`, `mid-wicket`, `mid off`, `mid on`, `square leg`, `fine leg`, `third man`, `long on`, `long off`, `deep`, `slip`, `slips`, `gully`, `silly`, `yorker`, `bouncer`, `googly`, `doosra`, `spin`, `spinner`, `pace`, `swing`, `seam`, `full toss`, `free hit`, `crowd`, `stadium`, `pitch`, `weather`, `rain`, `floodlights`, `rope`, `ropes`, `boundary`, `stands`, `keeper`, `gloves`, `umpire`, `signals`.
+- **Category exceptions**: `"boundary"` and `"stands"` are allowed only in `four` and `six`; `"keeper"` and `"gloves"` only in `bye`; `"umpire"` and `"signals"` only in `wide`, `wide_runs`, `noball`, and `noball_runs`.
+
+### `LLM_ENABLED` and Demo Commentary Boost
+
+- **Local vs production quotas**: Keep `LLM_ENABLED=false` in local `.env` because local dev and production share the same provider API keys while their `llm_usage` tables live in separate Postgres databases. Diagnostic scripts (`llmcheck`, `modcheck`, `commentcheck`, `askcheck`, `bank:generate`) refuse to call real providers unless explicitly passed `--real` (which forces `LLM_ENABLED=true` in-process and records usage deltas in `llm_usage`).
+- **Demo Boost**: During a live walkthrough, admins can temporarily activate `COMMENTARY_MODE='all'` on `demo` and lift the hourly cap (daily share & per-lane RPD caps still apply) via Postgres-backed endpoints or helper script:
+  - `POST /api/admin/commentary-boost` (`{ "minutes": 1..20 }`) — admin JWT required
+  - `DELETE /api/admin/commentary-boost` — clears boost early
+  - `BASE_URL=http://localhost:3000 ADMIN_EMAIL=... ADMIN_PASSWORD=... node scripts/boost.mjs 10`
+  - Inspect current LLM and boost status at `GET /api/status` (`llm.enabled`, `llm.lanes`, `llm.purposes`, `boost: { active, until }`).
 
 ## Root Scripts
 
@@ -90,11 +114,12 @@ Real free-tier limits vs Krikbuzz lane caps (~12% safety margin):
 - `npm run dev:client`: runs the Vite dev server on `:5173` proxying `/api` and `/ws` to `:3000`
 - `npm test`: runs the server and client Vitest suites sequentially
 - `npm run loadtest`: runs `scripts/loadtest.mjs`
-- `npm run llmcheck`: verifies every configured LLM lane (`gemini-lite`, `groq-20b`, `groq-120b`)
-- `npm run modcheck -- "<text>"`: runs the real 2-layer moderation pipeline and prints trace details
-- `npm run commentcheck`: tests 3-tier Commentary v2 across 12 crafted ball scenarios
-- `npm run askcheck -- "<question>"`: runs Ask-the-match against the live DB + real LLM lanes
-- `npm run bank:generate`: generates/resumes `server/src/commentary/bank.generated.json` via real LLMs (capped at 40 calls, >=7s apart)
+- `npm run llmcheck -- --real`: verifies every configured LLM lane (`gemini-lite`, `groq-20b`, `groq-120b`) and logs usage delta
+- `npm run modcheck -- --real "<text>"`: runs the real 2-layer moderation pipeline and prints trace details
+- `npm run commentcheck -- --real`: tests 3-tier Commentary v2 across 12 crafted ball scenarios with per-lane reasons
+- `npm run askcheck -- --real "<question>"`: runs Ask-the-match against the live DB + real LLM lanes
+- `npm run bank:generate -- --real`: generates/resumes `server/src/commentary/bank.generated.json` via real LLMs (max 25 calls, >=7s apart)
+- `npm run bank:audit`: offline audit/migration of `bank.generated.json` against placeholder, `BANNED_DETAIL`, and grammar rules
 - `npm run bank:review`: prints and validates every phrasebook category in `bank.generated.json`
 
 ## API Reference
@@ -104,7 +129,9 @@ All `/api/*` responses include `Cache-Control: no-store`. Errors use `{ "error":
 | Method & Path | Auth | Request / Query | Example Response |
 | --- | --- | --- | --- |
 | `GET /api/health` | Public | — | `200 { "status": "ok" }` |
-| `GET /api/status` | Public | — | `200 { "status": "ok", "llm": { "lanes": [...], "purposes": [...] } }` |
+| `GET /api/status` | Public | — | `200 { "status": "ok", "llm": { "enabled": true, "lanes": [...], "purposes": [...] }, "boost": { "active": false, "until": null } }` |
+| `POST /api/admin/commentary-boost` | Admin | `{ "minutes": 10 }` | `200 { "boost": { "active": true, "until": "..." } }` |
+| `DELETE /api/admin/commentary-boost` | Admin | — | `200 { "boost": { "active": false, "until": null } }` |
 | `POST /api/auth/signup` | Public | `{ "email", "password", "name" }` | `201 { "token": "...", "user": { "id", "email", "name", "role": "fan" } }` |
 | `POST /api/auth/login` | Public | `{ "email", "password" }` | `200 { "token": "...", "user": { "id", "email", "name", "role" } }` |
 | `GET /api/auth/me` | Bearer | — | `200 { "user": { "id", "email", "name", "role" } }` |
