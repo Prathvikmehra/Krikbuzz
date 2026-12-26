@@ -1,0 +1,12 @@
+{
+  "name": "krikbuzz-icon-generator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "icons": "node generate.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.33.5"
+  }
+}
