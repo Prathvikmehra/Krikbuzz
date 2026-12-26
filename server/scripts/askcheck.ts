@@ -1,30 +1,35 @@
 /**
  * Real-provider diagnostic script running AskService against the live PostgreSQL dev database.
- * Usage: npm run askcheck -- "<question>" (prints intent, matchedBy, LLM usage, template, and final answer).
+ * Requires --real, persists attempts to llm_usage, and prints per-lane usage delta after the run.
  */
-import path from 'path';
-import dotenv from 'dotenv';
 import { AskService } from '../src/ask/service';
-import { loadConfig } from '../src/config';
-import { closeDb, initDb } from '../src/db';
 import { createLlmRouterFromConfig } from '../src/llm/router';
-
-dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
+import {
+  closeScriptDb,
+  openScriptUsageStore,
+  printUsageDelta,
+  requireRealFlag,
+  snapshotRouterCalls
+} from './scriptHelpers';
 
 async function main(): Promise<void> {
-  const question = process.argv.slice(2).join(' ').trim();
+  const config = requireRealFlag('askcheck');
+  const question = process.argv
+    .slice(2)
+    .filter((arg) => arg !== '--real')
+    .join(' ')
+    .trim();
   if (!question) {
-    console.error('Usage: npm run askcheck -- "<question>"');
+    console.error('Usage: npm run askcheck -- --real "<question>"');
     process.exitCode = 1;
     return;
   }
 
-  const config = loadConfig();
-  initDb(config.DATABASE_URL);
-
+  const { dbConnected, usageStore } = await openScriptUsageStore(config);
   try {
-    const router = createLlmRouterFromConfig(config);
+    const router = createLlmRouterFromConfig(config, usageStore);
     await router.initPersistence();
+    const before = snapshotRouterCalls(router);
     const service = new AskService(router);
     const diag = await service.runWithDiagnostics('demo', question);
 
@@ -48,8 +53,11 @@ async function main(): Promise<void> {
         2
       )
     );
+
+    const after = snapshotRouterCalls(router);
+    printUsageDelta(before, after, dbConnected);
   } finally {
-    await closeDb();
+    await closeScriptDb(dbConnected);
   }
 }
 

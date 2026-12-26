@@ -1,20 +1,21 @@
 /**
  * Real-provider diagnostic script verifying 3-tier Commentary v2 (live LLM moments -> bank -> template).
- * Tests 12 crafted balls using COMMENTARY_MODE (default: moments) and reports tier, latency, and validation.
+ * Requires --real, persists attempts to llm_usage, prints per-lane reasons on fallback, and shows usage delta.
  */
-import path from 'path';
-import dotenv from 'dotenv';
 import { bankCommentary, loadCommentaryBank } from '../src/commentary/bank';
 import { buildCommentaryPrompt } from '../src/commentary/prompt';
 import { templateCommentary } from '../src/commentary/template';
 import { validateCommentary } from '../src/commentary/validate';
-import { loadConfig } from '../src/config';
 import { BallDto, CommentarySource } from '../src/domain/types';
 import { createLlmRouterFromConfig } from '../src/llm/router';
-import { InMemoryUsageStore } from '../src/llm/usageRepo';
 import { getSquad } from '../src/sim/squads';
-
-dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
+import {
+  closeScriptDb,
+  openScriptUsageStore,
+  printUsageDelta,
+  requireRealFlag,
+  snapshotRouterCalls
+} from './scriptHelpers';
 
 const ROSTER = [
   ...getSquad('Kalol Kings').players.map((p) => p.name),
@@ -104,61 +105,90 @@ function isMoment(ball: BallDto, mode: string, hourlyRemainingRatio: number): bo
 }
 
 async function main(): Promise<void> {
-  const config = loadConfig();
-  const router = createLlmRouterFromConfig(config, new InMemoryUsageStore());
-  const bank = loadCommentaryBank(true);
+  const config = requireRealFlag('commentcheck');
+  // In real commentcheck, test 'moments' default if local .env sets COMMENTARY_MODE=bank.
+  const effectiveMode = config.COMMENTARY_MODE === 'bank' ? 'moments' : config.COMMENTARY_MODE;
+  const { dbConnected, usageStore } = await openScriptUsageStore(config);
 
-  const counts: Record<CommentarySource, number> = { llm: 0, bank: 0, template: 0 };
+  try {
+    const router = createLlmRouterFromConfig(config, usageStore);
+    await router.initPersistence();
+    const before = snapshotRouterCalls(router);
+    const bank = loadCommentaryBank(true);
 
-  for (const item of SAMPLE_BALLS) {
-    const start = Date.now();
-    const shouldCallLlm =
-      isMoment(item.ball, config.COMMENTARY_MODE, router.getHourlyRemainingRatio('commentary')) &&
-      router.hasAvailableProvider('commentary') &&
-      router.hasBudget('commentary');
+    const counts: Record<CommentarySource, number> = { llm: 0, bank: 0, template: 0 };
 
-    let finalLine = '';
-    let source: CommentarySource = 'template';
-    let detail = '';
+    for (const item of SAMPLE_BALLS) {
+      const start = Date.now();
+      const moment = isMoment(
+        item.ball,
+        effectiveMode,
+        router.getHourlyRemainingRatio('commentary')
+      );
+      const shouldCallLlm =
+        moment && router.hasAvailableProvider('commentary') && router.hasBudget('commentary');
 
-    if (shouldCallLlm) {
-      const res = await router.complete('commentary', buildCommentaryPrompt(item.ball));
-      if (res.ok) {
-        const candidate = res.text.trim();
-        const verdict = validateCommentary(candidate, item.ball, ROSTER);
-        if (verdict.ok) {
-          finalLine = candidate;
-          source = 'llm';
-          detail = `LIVE VALID (${res.lane})`;
+      let finalLine = '';
+      let source: CommentarySource = 'template';
+      let detail = '';
+
+      if (shouldCallLlm) {
+        const res = await router.complete('commentary', buildCommentaryPrompt(item.ball));
+        if (res.ok) {
+          const candidate = res.text.trim();
+          const verdict = validateCommentary(candidate, item.ball, ROSTER);
+          if (verdict.ok) {
+            finalLine = candidate;
+            source = 'llm';
+            detail = `LIVE VALID (${res.lane})`;
+          } else {
+            const laneReasons = [
+              ...res.laneOutcomes
+                .filter((o) => o.lane !== res.lane)
+                .map((o) => `${o.lane}:${o.outcome}`),
+              `${res.lane}:attempted:validation`
+            ].join(', ');
+            detail = `LIVE REJECTED(${verdict.reason}) [${laneReasons}] -> `;
+          }
         } else {
-          detail = `LIVE REJECTED(${verdict.reason}) -> `;
+          const laneReasons = res.laneOutcomes
+            .map((o) => `${o.lane}:${o.outcome}`)
+            .join(', ');
+          detail = `LIVE FAIL(${res.reason}) [${laneReasons}] -> `;
         }
-      } else {
-        detail = `LIVE FAIL(${res.reason}) -> `;
+      } else if (moment) {
+        detail = 'MOMENT SKIPPED(share/budget) -> ';
       }
+
+      if (!finalLine) {
+        const bankHit = bankCommentary(item.ball, ROSTER, [], bank);
+        if (bankHit) {
+          finalLine = bankHit.text;
+          source = 'bank';
+          detail += `BANK(${bankHit.category}#${bankHit.index})`;
+        } else {
+          finalLine = templateCommentary(item.ball, ROSTER);
+          source = 'template';
+          detail += 'TEMPLATE';
+        }
+      }
+
+      counts[source] += 1;
+      const ms = Date.now() - start;
+      console.log(
+        `[${item.label.padEnd(16)}] tier=${source.padEnd(8)} ${String(ms).padStart(4)}ms | ${detail}\n  "${finalLine}"`
+      );
     }
 
-    if (!finalLine) {
-      const bankHit = bankCommentary(item.ball, ROSTER, [], bank);
-      if (bankHit) {
-        finalLine = bankHit.text;
-        source = 'bank';
-        detail += `BANK(${bankHit.category}#${bankHit.index})`;
-      } else {
-        finalLine = templateCommentary(item.ball, ROSTER);
-        source = 'template';
-        detail += 'TEMPLATE';
-      }
-    }
-
-    counts[source] += 1;
-    const ms = Date.now() - start;
     console.log(
-      `[${item.label.padEnd(16)}] tier=${source.padEnd(8)} ${String(ms).padStart(4)}ms | ${detail}\n  "${finalLine}"`
+      `\nSummary (${effectiveMode}): llm=${counts.llm}, bank=${counts.bank}, template=${counts.template}`
     );
-  }
 
-  console.log(`\nSummary (${config.COMMENTARY_MODE}): llm=${counts.llm}, bank=${counts.bank}, template=${counts.template}`);
+    const after = snapshotRouterCalls(router);
+    printUsageDelta(before, after, dbConnected);
+  } finally {
+    await closeScriptDb(dbConnected);
+  }
 }
 
 main().catch((err) => {
