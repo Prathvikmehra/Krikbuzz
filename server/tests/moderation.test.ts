@@ -289,4 +289,25 @@ describe('moderation/service LLM layer', () => {
     expect(asciiTrace.decision).toEqual({ allowed: true, mode: 'rules_only' });
     expect((await svc.moderate('यह नया हिंदी संदेश है')).allowed).toBe(false);
   });
+
+  it('degrades to rules_only for ASCII and 503 hold for non-Latin when LLM_ENABLED=false', async () => {
+    const groq = new FakeProvider('groq', ['{"verdict":"allow","category":"other"}']);
+    const disabledRouter = new LlmRouter({
+      enabled: false,
+      lanes: [{ id: 'groq-20b', provider: groq, rpm: 10, rpd: 50 }],
+      orders: { moderation: ['groq-20b'] }
+    });
+    const svc = new ModerationService(disabledRouter, async () => {});
+
+    const ascii = await svc.moderateWithTrace('great bowling today team');
+    expect(ascii.decision).toEqual({ allowed: true, mode: 'rules_only' });
+
+    const devanagari = await svc.moderateWithTrace('बहुत बढ़िया गेंदबाजी');
+    expect(devanagari.decision).toEqual({
+      allowed: false,
+      layer: 'unavailable',
+      category: 'moderation_unavailable'
+    });
+    expect(groq.calls).toHaveLength(0);
+  });
 });

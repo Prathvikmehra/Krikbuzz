@@ -174,6 +174,34 @@ describe('ask/renderAnswer & validateAnswer', () => {
       const out = renderAnswer(empty);
       expect(out.length).toBeGreaterThan(10);
     }
+
+    // Wickets 0 / 1 / 3 + 2dp economy/strike rate + innings 1 "yet to bat"
+    expect(
+      renderAnswer(makeFacts('wickets_down', { battingTeam: 'Kalol Kings', innings: 1, wicketsDown: 0, wicketsInHand: 10 }))
+    ).toBe('Kalol Kings have not lost a wicket yet (10 wickets in hand) in innings 1.');
+    expect(
+      renderAnswer(makeFacts('wickets_down', { battingTeam: 'Kalol Kings', innings: 1, wicketsDown: 1, wicketsInHand: 9 }))
+    ).toBe('Kalol Kings have lost 1 wicket (9 in hand) in innings 1.');
+    expect(
+      renderAnswer(makeFacts('wickets_down', { battingTeam: 'Kalol Kings', innings: 1, wicketsDown: 3, wicketsInHand: 7 }))
+    ).toBe('Kalol Kings have lost 3 wickets (7 in hand) in innings 1.');
+    expect(
+      renderAnswer(makeFacts('economy', { player: 'Meet Pandya', economy: 11, runs: 11, overs: '1.0', wickets: 1 }))
+    ).toBe('Meet Pandya has an economy rate of 11.00 runs per over (11 runs in 1.0 overs, 1 wicket).');
+    expect(
+      renderAnswer(makeFacts('strike_rate', { player: 'Aarav Patel', strikeRate: 250, runs: 5, ballsFaced: 2 }))
+    ).toBe('Aarav Patel has a strike rate of 250.00 (5 runs off 2 balls).');
+    expect(
+      renderAnswer(makeFacts('match_status', {
+        phase: 'innings1',
+        battingFirst: 'Kalol Kings',
+        battingSecond: 'Surat Strikers',
+        runs: 45,
+        wickets: 2,
+        overs: '4.2',
+        runRate: 10.38
+      }))
+    ).toBe('Kalol Kings are 45/2 after 4.2 overs (run rate 10.38). Surat Strikers are yet to bat.');
   });
 
   it('rejects invented numbers, unknown roster players, emails, and claim words', () => {

@@ -6,9 +6,10 @@ import { describe, expect, it } from 'vitest';
 import {
   BANK_CATEGORIES,
   bankCommentary,
+  fillBankPlaceholders,
   loadCommentaryBank
 } from '../src/commentary/bank';
-import { validateBankLine } from '../src/commentary/bankValidate';
+import { checkRenderedEndGrammar, validateBankLine } from '../src/commentary/bankValidate';
 import { ballToBankCategory } from '../src/commentary/categories';
 import { firstThreeWordsKey } from '../src/commentary/service';
 import { templateCommentary } from '../src/commentary/template';
@@ -145,16 +146,28 @@ describe('commentary/categories & bankValidate & repetition', () => {
     ).toBe('wicket_stumped_wide');
   });
 
-  it('enforces validateBankLine rules strictly across placeholders, numbers, capitals, and deny list', () => {
+  it('enforces validateBankLine rules strictly across placeholders, banned details, exceptions, duplicates, and deny list', () => {
     expect(
-      validateBankLine('{batter} punches a crisp four past point off {bowler} on {over}.', 'four')
+      validateBankLine('{batter} punches a crisp four to the boundary off {bowler} on {over}.', 'four')
     ).toEqual({ ok: true });
     expect(
-      validateBankLine('Timber! {bowler} bowls {out} right through the gate!', 'wicket_bowled')
+      validateBankLine('Timber! {bowler} bowls {dismissed} right through the gate!', 'wicket_bowled')
     ).toEqual({ ok: true });
 
-    // Disallowed {out} on non-wicket, missing actor, bad braces, digits, disallowed number word
+    // Category exceptions for BANNED_DETAIL terms
+    expect(validateBankLine('{batter} launches {bowler} high into the stands for six!', 'six').ok).toBe(true);
+    expect(validateBankLine('{batter} smacks {bowler} into the stands for runs!', 'two').ok).toBe(false);
+    expect(validateBankLine('Past the keeper glides {batter} off {bowler} cleanly.', 'bye').ok).toBe(true);
+    expect(validateBankLine('Past the keeper nudges {batter} off {bowler} cleanly.', 'legbye').ok).toBe(false);
+    expect(validateBankLine('The umpire signals wide as {bowler} strays past {batter}.', 'wide').ok).toBe(true);
+    expect(validateBankLine('The umpire watches {bowler} deceive {batter} tightly.', 'dot').ok).toBe(false);
+    expect(validateBankLine('{batter} cracks {bowler} through mid-wicket for four!', 'four').ok).toBe(false);
+
+    // {out} rejected, {batter} disallowed on wickets, duplicate placeholder rejected, missing actor/dismissed rejected
     expect(validateBankLine('{out} watches {bowler} bowl a tight line.', 'dot').ok).toBe(false);
+    expect(validateBankLine('Timber! {batter} is bowled cleanly by {bowler}!', 'wicket_bowled').ok).toBe(false);
+    expect(validateBankLine('{batter} drives {batter} cleanly off {bowler}.', 'single').ok).toBe(false);
+    expect(validateBankLine('Timber! {bowler} knocks down middle stump for a wicket.', 'wicket_bowled').ok).toBe(false);
     expect(validateBankLine('Tight line delivered cleanly at {over} right now.', 'dot').ok).toBe(
       false
     );
@@ -167,8 +180,9 @@ describe('commentary/categories & bankValidate & repetition', () => {
     expect(validateBankLine('{batter} brings up a fifty off {bowler}.', 'four').ok).toBe(false);
     expect(validateBankLine('{batter} hits {foo} cleanly off {bowler}.', 'four').ok).toBe(false);
     expect(
-      validateBankLine('{batter} goes for a clean swing off {bowler} today.', 'wicket_caught').ok
+      validateBankLine('{dismissed} goes for a clean swing off {bowler} today.', 'wicket_caught').ok
     ).toBe(false);
+    expect(validateBankLine('Mix-up in the middle and {dismissed}', 'wicket_runout').ok).toBe(false);
   });
 
   it('picks non-repeating bank variants and fills placeholders without leaking braces', () => {
@@ -197,7 +211,7 @@ describe('commentary/categories & bankValidate & repetition', () => {
     expect(firstThreeWordsKey('Thread the covers! Aarav drives.')).toBe('thread the covers');
   });
 
-  it('validates every line of the committed bank.generated.json across all 19 categories', () => {
+  it('validates every line of bank.generated.json and verifies safe rendering with fake names', () => {
     const bank = loadCommentaryBank(true);
     expect(bank).not.toBeNull();
 
@@ -207,11 +221,35 @@ describe('commentary/categories & bankValidate & repetition', () => {
       expect(lines!.length, `Category ${cat} below 12 lines`).toBeGreaterThanOrEqual(12);
 
       const seen = new Set<string>();
+      const sampleBall = makeBall({
+        bowler: 'Moe Beta',
+        batter: 'Zed Alpha',
+        wicket: cat.startsWith('wicket_'),
+        wicketKind: cat.startsWith('wicket_') ? 'bowled' : null,
+        playerOut: cat.startsWith('wicket_') ? 'Zed Alpha' : null,
+        runsBat: cat === 'four' ? 4 : cat === 'six' ? 6 : 1,
+        extraType: cat.startsWith('wide') || cat === 'wicket_stumped_wide'
+          ? 'wide'
+          : cat.startsWith('noball') || cat === 'wicket_runout_noball'
+            ? 'noball'
+            : null,
+        extraRuns: cat.startsWith('wide') || cat.startsWith('noball') ? 1 : 0
+      });
+
       for (const line of lines!) {
         expect(validateBankLine(line, cat), `${cat}: ${line}`).toEqual({ ok: true });
         const key = line.toLowerCase();
         expect(seen.has(key), `Duplicate in ${cat}: ${line}`).toBe(false);
         seen.add(key);
+
+        const rendered = fillBankPlaceholders(line, sampleBall);
+        expect(rendered, `Leftover braces in ${cat}: ${rendered}`).not.toMatch(/[{}]/);
+        expect(rendered.split('Zed Alpha').length - 1, `Duplicate actor in ${cat}: ${rendered}`).toBeLessThanOrEqual(1);
+        expect(rendered.split('Moe Beta').length - 1, `Duplicate bowler in ${cat}: ${rendered}`).toBeLessThanOrEqual(1);
+        expect(
+          checkRenderedEndGrammar(rendered, ['Zed Alpha', 'Moe Beta']),
+          `Awkward trailing name in ${cat}: ${rendered}`
+        ).toBe(true);
       }
     }
   });
@@ -255,6 +293,12 @@ describe('commentary/validateCommentary', () => {
     expect(
       validateCommentary('Meet Pandya hits the pads cleanly at 4.3.', wicketBall, ROSTER)
     ).toEqual({ ok: false, reason: 'missing_wicket_word' });
+    expect(
+      validateCommentary('Aarav Patel hits four through the covers off Meet Pandya!', fourBall, ROSTER)
+    ).toEqual({ ok: false, reason: 'banned_detail:covers' });
+    expect(
+      validateCommentary('Aarav Patel clears the boundary with a massive hit!', fourBall, ROSTER)
+    ).toEqual({ ok: true });
     expect(
       validateCommentary('BOWLED HIM! Aarav Patel is clean bowled by Meet Pandya.', wicketBall, ROSTER)
     ).toEqual({ ok: true });

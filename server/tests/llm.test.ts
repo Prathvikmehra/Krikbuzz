@@ -245,4 +245,73 @@ describe('llm/router', () => {
     expect(r2.hasBudget('commentary')).toBe(true);
     expect((await r2.complete('commentary', sampleReq)).ok).toBe(true);
   });
+
+  it('short-circuits all purposes when enabled=false and exposes enabled + per-lane outcomes', async () => {
+    const groq = new FakeProvider('groq', ['should-not-run']);
+    const disabledRouter = new LlmRouter({
+      enabled: false,
+      lanes: [{ id: 'groq-20b', provider: groq, rpm: 10, rpd: 50 }],
+      orders: { moderation: ['groq-20b'], commentary: ['groq-20b'], ask: ['groq-20b'] }
+    });
+
+    expect(disabledRouter.isEnabled()).toBe(false);
+    expect(disabledRouter.hasAvailableProvider('moderation')).toBe(false);
+    expect(disabledRouter.getPublicStatus().enabled).toBe(false);
+
+    const res = await disabledRouter.complete('commentary', sampleReq);
+    expect(res).toMatchObject({
+      ok: false,
+      reason: 'disabled',
+      laneOutcomes: [{ lane: 'groq-20b', outcome: 'skipped:disabled' }]
+    });
+    expect(groq.calls).toHaveLength(0);
+  });
+
+  it('does not starve healthy first lane when fallback lane is exhausted and reports laneOutcomes cleanly', async () => {
+    let seenTimeoutMs = 0;
+    const gemini = {
+      name: 'gemini',
+      async complete(req: LlmRequest) {
+        seenTimeoutMs = req.timeoutMs;
+        return 'Cracking hit! Aarav Patel smacks it for six off Meet Pandya.';
+      }
+    };
+    const exhaustedGroq = new FakeProvider('groq', [
+      new LlmCallError('quota done', 429, 20 * 60_000)
+    ]);
+
+    const router = new LlmRouter({
+      lanes: [
+        { id: 'gemini-lite', provider: gemini, rpm: 12, rpd: 440 },
+        { id: 'groq-20b', provider: exhaustedGroq, rpm: 8, rpd: 85 }
+      ],
+      orders: { commentary: ['gemini-lite', 'groq-20b'], ask: ['groq-20b'] }
+    });
+
+    // Exhaust groq-20b first
+    await router.complete('ask', sampleReq);
+    expect(router.getPublicStatus().lanes.find((l) => l.id === 'groq-20b')?.circuit).toBe(
+      'exhausted'
+    );
+
+    // Commentary moment should give gemini-lite the FULL 3000ms budget since groq-20b is unusable.
+    const liveRes = await router.complete('commentary', { ...sampleReq, timeoutMs: 3000 });
+    expect(liveRes.ok).toBe(true);
+    expect(seenTimeoutMs).toBe(3000);
+    expect(liveRes.laneOutcomes).toEqual([{ lane: 'gemini-lite', outcome: 'ok' }]);
+
+    // Exhaust gemini-lite low-priority 30% reserve (12 RPM -> 8 low calls allowed; 9th skipped:rpm_reserve)
+    for (let i = 0; i < 7; i++) {
+      expect((await router.complete('commentary', sampleReq)).ok).toBe(true);
+    }
+    const ninth = await router.complete('commentary', sampleReq);
+    expect(ninth).toMatchObject({
+      ok: false,
+      reason: 'capacity',
+      laneOutcomes: [
+        { lane: 'gemini-lite', outcome: 'skipped:rpm_reserve' },
+        { lane: 'groq-20b', outcome: 'skipped:exhausted' }
+      ]
+    });
+  });
 });
