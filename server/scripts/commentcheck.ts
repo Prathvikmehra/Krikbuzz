@@ -11,6 +11,7 @@ import { validateCommentary } from '../src/commentary/validate';
 import { loadConfig } from '../src/config';
 import { BallDto, CommentarySource } from '../src/domain/types';
 import { createLlmRouterFromConfig } from '../src/llm/router';
+import { InMemoryUsageStore } from '../src/llm/usageRepo';
 import { getSquad } from '../src/sim/squads';
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
@@ -104,7 +105,7 @@ function isMoment(ball: BallDto, mode: string, hourlyRemainingRatio: number): bo
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const router = createLlmRouterFromConfig(config);
+  const router = createLlmRouterFromConfig(config, new InMemoryUsageStore());
   const bank = loadCommentaryBank(true);
 
   const counts: Record<CommentarySource, number> = { llm: 0, bank: 0, template: 0 };
