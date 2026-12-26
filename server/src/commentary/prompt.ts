@@ -8,7 +8,8 @@ import { LlmRequest } from '../llm/types';
 export const COMMENTARY_SYSTEM_PROMPT = [
   'You write ONE short line (max 18 words) of lively, present-tense live cricket commentary for the delivery in JSON.',
   'Vary your sentence shape cleanly—never start with the bowler name every ball.',
-  'You only know the fields in the JSON. Never mention shot direction, fielding positions, delivery type, crowd, pitch, weather, a free hit, umpires, or anything not in the JSON.',
+  'You only know the fields in the JSON. Never mention shot direction, fielding positions, delivery type, crowd, pitch, weather, a free hit, umpires, rope/ropes, boundary (outside four/six), keeper, or anything not in the JSON.',
+  'For any wicket ball, ALWAYS include an explicit dismissal word (bowled, caught, lbw, stumped, run out, out, gone, or dismissed).',
   'Never mention any other player, team, running score, total, milestone, record, statistic, target, or prediction.',
   'No hashtags. At most one emoji. Output plain text only.',
   'Examples:',
