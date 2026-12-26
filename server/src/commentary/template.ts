@@ -18,8 +18,8 @@ function wicketTemplate(ball: BallDto): string {
   switch (kind) {
     case 'bowled':
       return pickVariant(ball.seq, [
-        `WICKET! ${bowler} bowls ${outPlayer} right through the gate (${over}).`,
-        `Bowled him! ${outPlayer} is dismissed as ${bowler} hits the stumps on ${over}.`,
+        `WICKET! ${bowler} bowls ${outPlayer} right onto the stumps (${over}).`,
+        `Bowled! ${outPlayer} is dismissed as ${bowler} hits the stumps on ${over}.`,
         `Clean bowled! ${bowler} shatters the timber to send ${outPlayer} back on ${over}.`
       ]);
     case 'caught':
@@ -37,14 +37,14 @@ function wicketTemplate(ball: BallDto): string {
     case 'stumped':
       if (ball.extraType === 'wide') {
         return pickVariant(ball.seq, [
-          `WICKET! Wide from ${bowler} and ${outPlayer} is stumped down leg (${over})!`,
-          `Stumped off a wide! ${outPlayer} drags a foot out off ${bowler} on ${over}.`,
-          `Gone off a wide! Sharp glovework sees ${outPlayer} stumped off ${bowler} (${over}).`
+          `WICKET! Wide from ${bowler} and ${outPlayer} is stumped (${over})!`,
+          `Stumped off a wide! ${outPlayer} loses balance off ${bowler} on ${over}.`,
+          `Gone off a wide! Sharp stumping sees ${outPlayer} out off ${bowler} (${over}).`
         ]);
       }
       return pickVariant(ball.seq, [
         `WICKET! ${outPlayer} is stumped sharply off ${bowler} on ${over}.`,
-        `Stumped! ${outPlayer} beaten in flight by ${bowler} and dismissed (${over}).`,
+        `Stumped! ${outPlayer} beaten cleanly by ${bowler} and dismissed (${over}).`,
         `Quick hands! ${outPlayer} loses balance and is stumped off ${bowler} at ${over}.`
       ]);
     case 'runout': {
@@ -59,7 +59,7 @@ function wicketTemplate(ball: BallDto): string {
                 ? 'Leg-bye! '
                 : '';
       return pickVariant(ball.seq, [
-        `${prefix}WICKET! Direct hit and ${outPlayer} is run out off ${bowler} (${over}).`,
+        `${prefix}WICKET! Bullseye and ${outPlayer} is run out off ${bowler} (${over}).`,
         `${prefix}Run out! Mix-up in the middle sees ${outPlayer} depart off ${bowler} on ${over}.`,
         `${prefix}Short of the crease! ${outPlayer} is run out off ${bowler} at ${over}.`
       ]);
@@ -102,7 +102,7 @@ function extraTemplate(ball: BallDto): string {
         ]);
       }
       return pickVariant(ball.seq, [
-        `No-ball from ${ball.bowler}! ${ball.batter} defends, 1 extra on ${over}.`,
+        `No-ball from ${ball.bowler}! ${ball.batter} watches closely, 1 extra on ${over}.`,
         `Overstepped! ${ball.bowler} concedes a no-ball to ${ball.batter}, 1 extra (${over}).`,
         `Front-foot no-ball by ${ball.bowler} against ${ball.batter}, 1 extra at ${over}.`
       ]);
@@ -136,13 +136,13 @@ export function templateCommentary(ball: BallDto, _roster?: readonly string[]): 
       case 0:
         text = pickVariant(ball.seq, [
           `Dot ball on ${over}, ${ball.bowler} keeps ${ball.batter} quiet on a tight line.`,
-          `Solid defence by ${ball.batter}, 0 runs off ${ball.bowler} (${over}).`,
-          `Beaten outside off! Tight delivery from ${ball.bowler} to ${ball.batter} on ${over}.`
+          `Solid block by ${ball.batter}, 0 runs off ${ball.bowler} (${over}).`,
+          `Beats the bat! Tight delivery from ${ball.bowler} to ${ball.batter} on ${over}.`
         ]);
         break;
       case 1:
         text = pickVariant(ball.seq, [
-          `${ball.batter} nudges ${ball.bowler} into the gap for 1 run (${over}).`,
+          `${ball.batter} works ${ball.bowler} into space for 1 run (${over}).`,
           `Rotated cleanly! ${ball.batter} picks up 1 off ${ball.bowler} on ${over}.`,
           `Tucked away by ${ball.batter} for 1 run off ${ball.bowler} (${over}).`
         ]);
@@ -158,7 +158,7 @@ export function templateCommentary(ball: BallDto, _roster?: readonly string[]): 
         text = pickVariant(ball.seq, [
           `Great hustle! ${ball.batter} sends ${ball.bowler} through the gap for 3 runs (${over}).`,
           `Timed nicely by ${ball.batter}, sprinting through for 3 off ${ball.bowler} (${over}).`,
-          `Cut off just inside the fence, ${ball.batter} takes 3 runs off ${ball.bowler} on ${over}.`
+          `Stopped inside the fence, ${ball.batter} takes 3 runs off ${ball.bowler} on ${over}.`
         ]);
         break;
       case 4:

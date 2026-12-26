@@ -3,7 +3,12 @@
  * Rejects invented numbers, uninvolved roster players, claim/detail words, URLs, or wrong wicket wording.
  */
 import { BallDto } from '../domain/types';
-import { BANNED_CLAIM_PHRASES, containsUrl, findBannedDetail } from './bankValidate';
+import {
+  BANNED_CLAIM_PHRASES,
+  containsUrl,
+  findBannedDetail,
+  findDisallowedByPhrase
+} from './bankValidate';
 import { ballToBankCategory } from './categories';
 
 export { BANNED_CLAIM_PHRASES, containsUrl };
@@ -170,6 +175,15 @@ export function validateCommentary(
   const detailHit = findBannedDetail(text, category);
   if (detailHit) {
     return { ok: false, reason: `banned_detail:${detailHit}` };
+  }
+
+  const byHit = findDisallowedByPhrase(text, {
+    isBowledCategory: ball.wicket && ball.wicketKind === 'bowled',
+    allowedBowler: ball.bowler,
+    requirePlaceholder: false
+  });
+  if (byHit) {
+    return { ok: false, reason: `banned_by_phrase:${byHit}` };
   }
 
   const hasWicketWord = WICKET_REGEX.test(text);

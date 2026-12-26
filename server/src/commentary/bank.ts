@@ -27,6 +27,73 @@ export function resolveBankPath(): string {
   return path.resolve(__dirname, '..', '..', 'src', 'commentary', 'bank.generated.json');
 }
 
+export function resolveRemovedBankPath(): string {
+  const sameDir = path.join(__dirname, 'bank.removed.json');
+  if (fs.existsSync(sameDir)) {
+    return sameDir;
+  }
+  return path.resolve(__dirname, '..', '..', 'src', 'commentary', 'bank.removed.json');
+}
+
+export function loadRemovedBankLines(): Set<string> {
+  const filePath = resolveRemovedBankPath();
+  if (!fs.existsSync(filePath)) {
+    return new Set();
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return new Set();
+    return new Set(
+      raw.filter((s): s is string => typeof s === 'string').map((s) => s.trim().toLowerCase())
+    );
+  } catch (err) {
+    logger.warn({ err, filePath }, 'Failed to load bank.removed.json');
+    return new Set();
+  }
+}
+
+export function removePhrasebookLine(line: string): {
+  addedToRemoved: boolean;
+  deletedFromBank: number;
+} {
+  const norm = line.trim().toLowerCase();
+  const removedPath = resolveRemovedBankPath();
+  let existingList: string[] = [];
+  if (fs.existsSync(removedPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(removedPath, 'utf8')) as unknown;
+      if (Array.isArray(parsed)) {
+        existingList = parsed.filter((s): s is string => typeof s === 'string');
+      }
+    } catch {
+      existingList = [];
+    }
+  }
+  const existingKeys = new Set(existingList.map((s) => s.trim().toLowerCase()));
+  let addedToRemoved = false;
+  if (!existingKeys.has(norm)) {
+    existingList.push(line.trim());
+    fs.writeFileSync(removedPath, JSON.stringify(existingList, null, 2) + '\n', 'utf8');
+    addedToRemoved = true;
+  }
+
+  let deletedFromBank = 0;
+  const bankPath = resolveBankPath();
+  if (fs.existsSync(bankPath)) {
+    const bank = JSON.parse(fs.readFileSync(bankPath, 'utf8')) as CommentaryBankFile;
+    for (const cat of BANK_CATEGORIES) {
+      const arr = bank.categories[cat];
+      if (!Array.isArray(arr)) continue;
+      const filtered = arr.filter((item) => item.trim().toLowerCase() !== norm);
+      deletedFromBank += arr.length - filtered.length;
+      bank.categories[cat] = filtered;
+    }
+    fs.writeFileSync(bankPath, JSON.stringify(bank, null, 2) + '\n', 'utf8');
+    clearCommentaryBankCache();
+  }
+  return { addedToRemoved, deletedFromBank };
+}
+
 export function loadCommentaryBank(forceReload = false): CommentaryBankFile | null {
   if (cachedBank && !forceReload) {
     return cachedBank;

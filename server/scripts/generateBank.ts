@@ -3,7 +3,11 @@
  * Requires --real, persists attempts to llm_usage, enforces {dismissed} & BANNED_DETAIL, max 25 calls >=7s apart.
  */
 import fs from 'fs';
-import { CommentaryBankFile, resolveBankPath } from '../src/commentary/bank';
+import {
+  CommentaryBankFile,
+  loadRemovedBankLines,
+  resolveBankPath
+} from '../src/commentary/bank';
 import { BANNED_DETAIL_TERMS, validateBankLine } from '../src/commentary/bankValidate';
 import { BANK_CATEGORIES, BankCategory } from '../src/commentary/categories';
 import { z } from 'zod';
@@ -20,7 +24,7 @@ import {
 
 const TARGET_LINES = 24;
 const MIN_LINES = 20;
-const MAX_CALLS = 25;
+const MAX_CALLS = 20;
 const CALL_GAP_MS = 7000;
 
 const CATEGORY_HINTS: Record<BankCategory, string> = {
@@ -72,13 +76,14 @@ function buildPromptForCategory(category: BankCategory): { system: string; user:
       (category === 'four' || category === 'six'
         ? ' (EXCEPTION: boundary and stands are allowed here).'
         : category === 'bye'
-          ? ' (EXCEPTION: keeper and gloves are allowed here).'
+          ? ' (EXCEPTION: keeper is allowed here).'
           : category === 'wide' ||
               category === 'wide_runs' ||
               category === 'noball' ||
               category === 'noball_runs'
             ? ' (EXCEPTION: umpire and signals are allowed here).'
             : '.'),
+    'NEVER write "stumped by", "caught by", or "run out by". Only write "bowled by {bowler}" inside wicket_bowled.',
     isWicket
       ? 'Every line MUST include a wicket word (bowled, caught, lbw, stumped, run out, out, gone, dismissed, departs).'
       : 'Non-wicket lines MUST NOT include any wicket words (out, wicket, bowled, caught, lbw, stumped, run out, gone, dismissed, departs, walks).'
@@ -110,7 +115,8 @@ function loadExistingBank(filePath: string): CommentaryBankFile {
 function dedupeMerge(
   existing: string[],
   candidates: string[],
-  category: BankCategory
+  category: BankCategory,
+  removedBlocklist: Set<string>
 ): { merged: string[]; rejected: number } {
   const seen = new Set(existing.map((s) => s.toLowerCase()));
   const merged = [...existing];
@@ -119,7 +125,7 @@ function dedupeMerge(
   for (const raw of candidates) {
     const clean = raw.replace(/\s+/g, ' ').trim();
     const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
+    if (seen.has(key) || removedBlocklist.has(key)) continue;
     const verdict = validateBankLine(clean, category);
     if (verdict.ok) {
       seen.add(key);
@@ -187,6 +193,7 @@ async function main(): Promise<void> {
 
     const filePath = resolveBankPath();
     const bank = loadExistingBank(filePath);
+    const removedBlocklist = loadRemovedBankLines();
     const modelsUsed = new Set<string>(
       bank.model && bank.model !== 'unknown' ? bank.model.split(',') : []
     );
@@ -229,7 +236,12 @@ async function main(): Promise<void> {
         }
 
         const prevCount = bank.categories[cat]?.length ?? 0;
-        const { merged, rejected } = dedupeMerge(bank.categories[cat] ?? [], rawLines, cat);
+        const { merged, rejected } = dedupeMerge(
+          bank.categories[cat] ?? [],
+          rawLines,
+          cat,
+          removedBlocklist
+        );
         // Trim only above TARGET_LINES if not already larger.
         bank.categories[cat] = merged;
         bank.generatedAt = new Date().toISOString();

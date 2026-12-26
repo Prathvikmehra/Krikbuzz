@@ -74,7 +74,7 @@ describe('commentary & summary integration', () => {
     const fakeGroq = new FakeProvider('groq', [
       async () => {
         await slowWait;
-        return 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.';
+        return 'FOUR! Aarav Patel creams Meet Pandya cleanly to the boundary.';
       }
     ]);
     const router = new LlmRouter({
@@ -146,7 +146,7 @@ describe('commentary & summary integration', () => {
         matchId: 'demo',
         ballSeq: 1,
         source: 'llm',
-        text: 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.'
+        text: 'FOUR! Aarav Patel creams Meet Pandya cleanly to the boundary.'
       });
       expect(commEvent.seq).toBeUndefined();
 
@@ -174,7 +174,7 @@ describe('commentary & summary integration', () => {
       const replayedBall = replayMsgs.find((m) => m.type === 'ball' && m.seq === 1);
       expect(replayedBall).toMatchObject({
         seq: 1,
-        commentary: 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.',
+        commentary: 'FOUR! Aarav Patel creams Meet Pandya cleanly to the boundary.',
         commentarySource: 'llm'
       });
 
@@ -183,7 +183,7 @@ describe('commentary & summary integration', () => {
       expect(ballsRes.status).toBe(200);
       expect(ballsRes.body.balls[0]).toMatchObject({
         seq: 1,
-        commentary: 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.',
+        commentary: 'FOUR! Aarav Patel creams Meet Pandya cleanly to the boundary.',
         commentarySource: 'llm'
       });
 
@@ -459,7 +459,7 @@ describe('commentary & summary integration', () => {
     let clock = 1_000_000;
     const boostStore = new InMemoryBoostStore(() => clock);
     const boostGroq = new FakeProvider('groq', [
-      'Tight delivery on 1.1, Aarav Patel defends Meet Pandya cleanly.',
+      'Tight delivery on 1.1, Aarav Patel blocks Meet Pandya cleanly.',
       'Another quiet dot ball from Meet Pandya, Aarav Patel watches closely.'
     ]);
     const boostRouter = new LlmRouter({

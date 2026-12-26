@@ -16,6 +16,7 @@
     "askcheck": "npm --prefix server run askcheck --",
     "bank:generate": "npm --prefix server run bank:generate --",
     "bank:review": "npm --prefix server run bank:review --",
-    "bank:audit": "npm --prefix server run bank:audit --"
+    "bank:audit": "npm --prefix server run bank:audit --",
+    "bank:remove": "npm --prefix server run bank:remove --"
   }
 }

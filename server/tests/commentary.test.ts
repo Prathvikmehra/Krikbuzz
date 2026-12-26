@@ -151,17 +151,47 @@ describe('commentary/categories & bankValidate & repetition', () => {
       validateBankLine('{batter} punches a crisp four to the boundary off {bowler} on {over}.', 'four')
     ).toEqual({ ok: true });
     expect(
-      validateBankLine('Timber! {bowler} bowls {dismissed} right through the gate!', 'wicket_bowled')
+      validateBankLine('Timber! {bowler} bowls {dismissed} right on the stumps!', 'wicket_bowled')
     ).toEqual({ ok: true });
 
     // Category exceptions for BANNED_DETAIL terms
     expect(validateBankLine('{batter} launches {bowler} high into the stands for six!', 'six').ok).toBe(true);
     expect(validateBankLine('{batter} smacks {bowler} into the stands for runs!', 'two').ok).toBe(false);
-    expect(validateBankLine('Past the keeper glides {batter} off {bowler} cleanly.', 'bye').ok).toBe(true);
-    expect(validateBankLine('Past the keeper nudges {batter} off {bowler} cleanly.', 'legbye').ok).toBe(false);
+    expect(validateBankLine('Past the keeper steals {batter} a bye off {bowler} cleanly.', 'bye').ok).toBe(true);
+    expect(validateBankLine('Past the keeper steals {batter} a legbye off {bowler}.', 'legbye').ok).toBe(false);
     expect(validateBankLine('The umpire signals wide as {bowler} strays past {batter}.', 'wide').ok).toBe(true);
     expect(validateBankLine('The umpire watches {bowler} deceive {batter} tightly.', 'dot').ok).toBe(false);
     expect(validateBankLine('{batter} cracks {bowler} through mid-wicket for four!', 'four').ok).toBe(false);
+
+    // Extended BANNED_DETAIL_TERMS & "stumped by" / "caught by" / "run out by" / "bowled by" patterns
+    expect(validateBankLine('{batter} sweeps {bowler} away for runs!', 'two').ok).toBe(false);
+    expect(validateBankLine('{batter} beats the gloves off {bowler} for a bye.', 'bye').ok).toBe(false);
+    expect(validateBankLine('{dismissed} loses his wicket off {bowler}!', 'wicket_bowled').ok).toBe(false);
+    expect(validateBankLine('{dismissed} is stumped by {bowler} cleanly.', 'wicket_stumped').ok).toBe(false);
+    expect(validateBankLine('{dismissed} is caught by {bowler} sharply.', 'wicket_caught').ok).toBe(false);
+    expect(validateBankLine('{dismissed} is run out by {bowler} quickly.', 'wicket_runout').ok).toBe(false);
+    expect(validateBankLine('Timber! {dismissed} is bowled by {bowler}!', 'wicket_bowled').ok).toBe(true);
+    expect(validateBankLine('{dismissed} is bowled by a beauty from {bowler}!', 'wicket_bowled').ok).toBe(false);
+    expect(validateBankLine('{dismissed} is bowled by {bowler} today!', 'wicket_caught').ok).toBe(false);
+
+    // validateCommentary enforces the exact same detail & "by" pattern bans on live LLM text
+    expect(
+      validateCommentary('Aarav Patel sweeps Meet Pandya cleanly on 4.3!', makeBall({ runsBat: 4 }), ROSTER).ok
+    ).toBe(false);
+    expect(
+      validateCommentary(
+        'WICKET! Aarav Patel is stumped by Meet Pandya on 4.3!',
+        makeBall({ wicket: true, wicketKind: 'stumped', playerOut: 'Aarav Patel' }),
+        ROSTER
+      ).ok
+    ).toBe(false);
+    expect(
+      validateCommentary(
+        'WICKET! Aarav Patel is bowled by Meet Pandya on 4.3!',
+        makeBall({ wicket: true, wicketKind: 'bowled', playerOut: 'Aarav Patel' }),
+        ROSTER
+      )
+    ).toEqual({ ok: true });
 
     // {out} rejected, {batter} disallowed on wickets, duplicate placeholder rejected, missing actor/dismissed rejected
     expect(validateBankLine('{out} watches {bowler} bowl a tight line.', 'dot').ok).toBe(false);
@@ -261,7 +291,7 @@ describe('commentary/validateCommentary', () => {
 
   it('accepts grounded commentary lines and rejects invalid format, numbers, players, claims, URLs, or wicket mismatches', () => {
     expect(
-      validateCommentary('Cracking shot! Aarav Patel drives Meet Pandya for 4 on 4.3.', fourBall, ROSTER)
+      validateCommentary('Cracking shot! Aarav Patel smashes Meet Pandya for 4 on 4.3.', fourBall, ROSTER)
     ).toEqual({ ok: true });
 
     expect(validateCommentary('  leading space  ', fourBall, ROSTER).ok).toBe(false);
@@ -300,7 +330,7 @@ describe('commentary/validateCommentary', () => {
       validateCommentary('Aarav Patel clears the boundary with a massive hit!', fourBall, ROSTER)
     ).toEqual({ ok: true });
     expect(
-      validateCommentary('BOWLED HIM! Aarav Patel is clean bowled by Meet Pandya.', wicketBall, ROSTER)
+      validateCommentary('BOWLED! Aarav Patel is clean bowled by Meet Pandya.', wicketBall, ROSTER)
     ).toEqual({ ok: true });
   });
 });

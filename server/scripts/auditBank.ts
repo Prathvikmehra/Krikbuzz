@@ -3,7 +3,12 @@
  * Auto-migrates safe {out} -> {dismissed} wicket lines, drops invalid lines with reasons, and writes back.
  */
 import fs from 'fs';
-import { CommentaryBankFile, fillBankPlaceholders, resolveBankPath } from '../src/commentary/bank';
+import {
+  CommentaryBankFile,
+  fillBankPlaceholders,
+  loadRemovedBankLines,
+  resolveBankPath
+} from '../src/commentary/bank';
 import {
   checkRenderedEndGrammar,
   validateBankLine
@@ -65,6 +70,7 @@ function main(): void {
   }
 
   const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as CommentaryBankFile;
+  const removedBlocklist = loadRemovedBankLines();
   const nextCategories: Partial<Record<BankCategory, string[]>> = {};
   const removedRows: Array<{ category: BankCategory; reason: string; line: string }> = [];
   const summaryRows: Array<{
@@ -97,6 +103,13 @@ function main(): void {
         wasMigrated = true;
       }
 
+      const key = candidate.toLowerCase();
+      if (removedBlocklist.has(key)) {
+        removedCount += 1;
+        removedRows.push({ category: cat, reason: 'in_removed_list', line });
+        continue;
+      }
+
       const validation = validateBankLine(candidate, cat);
       if (!validation.ok) {
         removedCount += 1;
@@ -111,7 +124,6 @@ function main(): void {
         continue;
       }
 
-      const key = candidate.toLowerCase();
       if (seen.has(key)) {
         removedCount += 1;
         removedRows.push({ category: cat, reason: 'duplicate', line });

@@ -83,7 +83,52 @@ export const BANNED_DETAIL_TERMS: readonly string[] = [
   'keeper',
   'gloves',
   'umpire',
-  'signals'
+  'signals',
+  'leg side',
+  'off side',
+  'outside off',
+  'outside the',
+  'tramlines',
+  'down the ground',
+  'straight down',
+  'edge',
+  'edges',
+  'edged',
+  'flight',
+  'flighted',
+  'throw',
+  'thrown',
+  'direct hit',
+  'siren',
+  'outfield',
+  'gate',
+  'plays and misses',
+  'defends',
+  'defended',
+  'straight bat',
+  'nudges',
+  'nudged',
+  'pushes',
+  'pushed',
+  'taps',
+  'tapped',
+  'drives',
+  'driven',
+  'sweeps',
+  'swept',
+  'cuts',
+  'pulled',
+  'hooked',
+  'lofts',
+  'lofted',
+  'slog',
+  'gathered',
+  'his',
+  'her',
+  'he',
+  'she',
+  'him',
+  'hers'
 ];
 
 const NUMBER_WORD_LIST = [
@@ -151,7 +196,7 @@ function isDetailAllowedForCategory(term: string, category: BankCategory | null)
   if (term === 'boundary' || term === 'stands') {
     return category === 'four' || category === 'six';
   }
-  if (term === 'keeper' || term === 'gloves') {
+  if (term === 'keeper') {
     return category === 'bye';
   }
   if (term === 'umpire' || term === 'signals') {
@@ -163,6 +208,41 @@ function isDetailAllowedForCategory(term: string, category: BankCategory | null)
     );
   }
   return false;
+}
+
+const DISALLOWED_BY_RE = /\b(?:stumped|caught|run[\s-]+out)\s+by\b/i;
+const BOWLED_BY_RE = /\bbowled\s+by\b/i;
+
+export function findDisallowedByPhrase(
+  text: string,
+  options: { isBowledCategory: boolean; allowedBowler?: string; requirePlaceholder?: boolean }
+): string | null {
+  const hit = DISALLOWED_BY_RE.exec(text);
+  if (hit) {
+    return hit[0].toLowerCase();
+  }
+  const bowledGlobal = new RegExp(BOWLED_BY_RE.source, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = bowledGlobal.exec(text)) !== null) {
+    if (!options.isBowledCategory) {
+      return 'bowled by (wrong category)';
+    }
+    const after = text.slice(m.index + m[0].length);
+    if (options.requirePlaceholder) {
+      if (!/^\s+\{bowler\}(?=$|[\s.,!?;:])/i.test(after)) {
+        return 'bowled by (must be {bowler})';
+      }
+    } else if (options.allowedBowler) {
+      const bowlerEsc = escapeRegex(options.allowedBowler.trim()).replace(/\s+/g, '\\s+');
+      const okRe = new RegExp(`^\\s+${bowlerEsc}(?=$|[\\s.,!?;:])`, 'i');
+      if (!okRe.test(after)) {
+        return 'bowled by (must be bowler)';
+      }
+    } else {
+      return 'bowled by';
+    }
+  }
+  return null;
 }
 
 export function findBannedDetail(text: string, category: BankCategory | null): string | null {
@@ -256,6 +336,14 @@ export function validateBankLine(line: string, category: BankCategory): BankVali
   const detailHit = findBannedDetail(line, category);
   if (detailHit) {
     return { ok: false, reason: `banned_detail:${detailHit}` };
+  }
+
+  const byHit = findDisallowedByPhrase(line, {
+    isBowledCategory: category === 'wicket_bowled',
+    requirePlaceholder: true
+  });
+  if (byHit) {
+    return { ok: false, reason: `banned_by_phrase:${byHit}` };
   }
 
   const allowedWord = ALLOWED_CATEGORY_NUMBER_WORD[category];

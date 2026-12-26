@@ -13,7 +13,8 @@
     "askcheck": "tsx scripts/askcheck.ts",
     "bank:generate": "tsx scripts/generateBank.ts",
     "bank:review": "tsx scripts/reviewBank.ts",
-    "bank:audit": "tsx scripts/auditBank.ts"
+    "bank:audit": "tsx scripts/auditBank.ts",
+    "bank:remove": "tsx scripts/removeBankLine.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
