@@ -15,10 +15,12 @@ import { resolvePlayerName } from './playerResolver';
 import { normalizeQuestion } from './ruleMatcher';
 import { AskClassification, AskScope, Facts } from './types';
 
-function addNumbersFromValue(val: unknown, target: Set<string>): void {
+const RATE_KEYS = new Set(['runRate', 'requiredRate', 'strikeRate', 'economy']);
+
+function addNumbersFromValue(val: unknown, target: Set<string>, keyHint?: string): void {
   if (typeof val === 'number' && Number.isFinite(val)) {
     target.add(String(val));
-    if (!Number.isInteger(val)) {
+    if (!Number.isInteger(val) || (keyHint && RATE_KEYS.has(keyHint))) {
       target.add(val.toFixed(1));
       target.add(val.toFixed(2));
     }
@@ -36,8 +38,8 @@ function addNumbersFromValue(val: unknown, target: Set<string>): void {
     return;
   }
   if (typeof val === 'object' && val !== null) {
-    for (const v of Object.values(val)) {
-      addNumbersFromValue(v, target);
+    for (const [k, v] of Object.entries(val)) {
+      addNumbersFromValue(v, target, k);
     }
   }
 }
@@ -114,6 +116,7 @@ function buildMatchStatusPayload(
     data: {
       phase: 'innings1',
       battingFirst: order.battingFirst,
+      battingSecond: order.battingSecond,
       runs: state.innings1.runs,
       wickets: state.innings1.wickets,
       overs: state.innings1.overs,

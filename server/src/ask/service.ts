@@ -16,7 +16,7 @@ import {
 import { buildFactsForIntent } from './facts';
 import { matchQuestionByRules } from './ruleMatcher';
 import { renderAnswer } from './template';
-import { AskClassification, AskResponse, Facts } from './types';
+import { AskClassification, AskIntent, AskResponse, Facts } from './types';
 import { validateAnswer } from './validate';
 
 export type AskMatchedBy = 'rules' | 'llm' | 'none';
@@ -63,13 +63,14 @@ function getMatchRoster(match: MatchRow, gameBalls: BallRow[]): string[] {
   return Array.from(names);
 }
 
-const TRIVIAL_PHRASE_SKIP_INTENTS = new Set([
-  'unsupported',
-  'last_ball',
-  'target',
-  'run_rate',
+const MULTI_FACT_PHRASE_INTENTS = new Set<AskIntent>([
+  'match_status',
   'best_player',
-  'match_status'
+  'partnership',
+  'last_wicket',
+  'match_result',
+  'fall_of_wickets',
+  'innings_summary'
 ]);
 
 const ASK_PHRASE_SHARE_CUTOFF = 0.6;
@@ -156,13 +157,13 @@ export class AskService {
     let validatorOk = true;
     let validatorReason: string | undefined;
 
-    // Step 5: Optional LLM rephrasing only while Ask daily share is below 60%.
+    // Step 5: Optional LLM rephrasing ONLY for multi-fact intents and while Ask share < 60%.
     const shouldPhrase =
       grounded &&
       !refused &&
       !facts.isEmpty &&
       !facts.ambiguousCandidates &&
-      !TRIVIAL_PHRASE_SKIP_INTENTS.has(facts.intent) &&
+      MULTI_FACT_PHRASE_INTENTS.has(facts.intent) &&
       this.router.hasAvailableProvider('ask') &&
       this.router.hasBudget('ask') &&
       this.router.getDailyUsageRatio('ask') < ASK_PHRASE_SHARE_CUTOFF;
