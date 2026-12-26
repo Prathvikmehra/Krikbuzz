@@ -2,10 +2,11 @@
  * Match chat REST routes: POST /api/matches/:id/chat and GET /api/matches/:id/chat.
  * Enforces per-user sliding-window limits, two-layer moderation, reservation release on block, and room broadcast.
  */
+import Redis from 'ioredis';
 import { Router } from 'express';
 import { z } from 'zod';
-import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { requireAuth } from '../auth/middleware';
+import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { AppConfig } from '../config';
 import { AppError } from '../http/errors';
 import { parseWithSchema } from '../http/validate';
@@ -13,6 +14,7 @@ import { createLlmRouterFromConfig } from '../llm/router';
 import { findMatchById } from '../matches/repo';
 import { stripControlAndZeroWidth } from '../moderation/normalize';
 import { ModerationService } from '../moderation/service';
+import { RedisSlidingWindowLimiter } from '../ratelimit/redisLimiter';
 import { InMemorySlidingWindowLimiter, SlidingWindowLimiter } from '../ratelimit/slidingWindow';
 import {
   getChatMessagesSince,
@@ -26,6 +28,7 @@ export interface ChatRouterDeps {
   attemptLimiter?: SlidingWindowLimiter;
   messageLimiter?: SlidingWindowLimiter;
   cluster?: ClusterFacade;
+  redisClient?: Redis;
 }
 
 const rawChatBodySchema = z.object({
@@ -44,9 +47,15 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
   const moderation =
     deps.moderation ?? new ModerationService(createLlmRouterFromConfig(config));
   const attemptLimiter =
-    deps.attemptLimiter ?? new InMemorySlidingWindowLimiter(15, 10_000);
+    deps.attemptLimiter ??
+    (deps.redisClient
+      ? new RedisSlidingWindowLimiter(deps.redisClient, 'chat_attempt', 15, 10_000)
+      : new InMemorySlidingWindowLimiter(15, 10_000));
   const messageLimiter =
-    deps.messageLimiter ?? new InMemorySlidingWindowLimiter(5, 10_000);
+    deps.messageLimiter ??
+    (deps.redisClient
+      ? new RedisSlidingWindowLimiter(deps.redisClient, 'chat_msg', 5, 10_000)
+      : new InMemorySlidingWindowLimiter(5, 10_000));
 
   router.post('/:id/chat', requireAuth(config.JWT_SECRET), async (req, res, next) => {
     try {
@@ -69,7 +78,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
       }
 
       const userId = req.user!.id;
-      const attempt = attemptLimiter.tryReserve(userId);
+      const attempt = await attemptLimiter.tryReserve(userId);
       if (!attempt.ok) {
         res.setHeader('Retry-After', String(Math.ceil(attempt.retryAfterMs / 1000)));
         res.status(429).json({
@@ -82,7 +91,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
         return;
       }
 
-      const msgReserve = messageLimiter.tryReserve(userId);
+      const msgReserve = await messageLimiter.tryReserve(userId);
       if (!msgReserve.ok) {
         res.setHeader('Retry-After', String(Math.ceil(msgReserve.retryAfterMs / 1000)));
         res.status(429).json({
@@ -100,7 +109,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
         const decision = await moderation.moderate(cleanText, { matchId, userId });
         if (!decision.allowed) {
           // Rejected or held messages must not consume the user's 5-message acceptance budget.
-          msgReserve.release();
+          await msgReserve.release();
           if (decision.layer === 'unavailable') {
             res.status(503).json({
               error: {
@@ -128,7 +137,7 @@ export function createChatRouter(config: AppConfig, deps: ChatRouterDeps = {}): 
           moderation: decision.mode
         });
       } catch (err) {
-        msgReserve.release();
+        await msgReserve.release();
         throw err;
       }
 

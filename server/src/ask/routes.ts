@@ -2,22 +2,25 @@
  * Express routes for Ask-the-match: POST /api/matches/:id/ask and GET /api/matches/:id/ask/suggestions.
  * Optional auth, per-user/per-IP sliding-window limit (10/min), warm-match tracking, and zod validation.
  */
+import Redis from 'ioredis';
 import { Router } from 'express';
 import { z } from 'zod';
 import { optionalAuth } from '../auth/middleware';
-import { WarmMatchTracker } from '../commentary/warm';
+import { WarmTracker } from '../commentary/warm';
 import { AppConfig } from '../config';
 import { AppError } from '../http/errors';
 import { parseWithSchema } from '../http/validate';
 import { createLlmRouterFromConfig } from '../llm/router';
 import { findMatchById } from '../matches/repo';
+import { RedisSlidingWindowLimiter } from '../ratelimit/redisLimiter';
 import { InMemorySlidingWindowLimiter, SlidingWindowLimiter } from '../ratelimit/slidingWindow';
 import { AskService } from './service';
 
 export interface AskRouterDeps {
   askService?: AskService;
   askLimiter?: SlidingWindowLimiter;
-  warmTracker?: WarmMatchTracker;
+  warmTracker?: WarmTracker;
+  redisClient?: Redis;
 }
 
 const askBodySchema = z.object({
@@ -35,7 +38,11 @@ const askBodySchema = z.object({
 export function createAskRouter(config: AppConfig, deps: AskRouterDeps = {}): Router {
   const router = Router();
   const askService = deps.askService ?? new AskService(createLlmRouterFromConfig(config));
-  const askLimiter = deps.askLimiter ?? new InMemorySlidingWindowLimiter(10, 60_000);
+  const askLimiter =
+    deps.askLimiter ??
+    (deps.redisClient
+      ? new RedisSlidingWindowLimiter(deps.redisClient, 'ask', 10, 60_000)
+      : new InMemorySlidingWindowLimiter(10, 60_000));
 
   router.get('/:id/ask/suggestions', async (req, res, next) => {
     try {
@@ -61,7 +68,7 @@ export function createAskRouter(config: AppConfig, deps: AskRouterDeps = {}): Ro
       deps.warmTracker?.markHttpRead(matchId);
 
       const rateKey = req.user ? `user:${req.user.id}` : `ip:${req.ip ?? 'unknown'}`;
-      const reserved = askLimiter.tryReserve(rateKey);
+      const reserved = await askLimiter.tryReserve(rateKey);
       if (!reserved.ok) {
         res.setHeader('Retry-After', String(Math.ceil(reserved.retryAfterMs / 1000)));
         res.status(429).json({

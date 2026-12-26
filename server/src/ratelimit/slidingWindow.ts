@@ -1,13 +1,13 @@
 /**
- * Atomic per-key sliding-window rate limiter with reservation release and periodic memory cleanup.
- * Synchronous reservation guarantees concurrency safety in Node; Day 4 swaps in Redis behind this interface.
+ * Async sliding-window rate limiter contract with atomic reserve, release, and memory cleanup.
+ * Supports both in-memory single-node tracking and Redis Lua-script tracking behind one interface.
  */
 export type ReserveResult =
-  | { ok: true; release(): void }
+  | { ok: true; release(): Promise<void> }
   | { ok: false; retryAfterMs: number };
 
 export interface SlidingWindowLimiter {
-  tryReserve(key: string): ReserveResult;
+  tryReserve(key: string): Promise<ReserveResult>;
 }
 
 interface Stamp {
@@ -26,13 +26,12 @@ export class InMemorySlidingWindowLimiter implements SlidingWindowLimiter {
     private readonly now: () => number = Date.now
   ) {}
 
-  tryReserve(key: string): ReserveResult {
+  async tryReserve(key: string): Promise<ReserveResult> {
     const current = this.now();
     const cutoff = current - this.windowMs;
 
     let list = this.buckets.get(key);
     if (list) {
-      // Drop timestamps outside the active sliding window.
       let firstValid = 0;
       while (firstValid < list.length && list[firstValid].ts <= cutoff) {
         firstValid += 1;
@@ -70,7 +69,7 @@ export class InMemorySlidingWindowLimiter implements SlidingWindowLimiter {
     let released = false;
     return {
       ok: true,
-      release: () => {
+      release: async () => {
         if (released) return;
         released = true;
         const arr = this.buckets.get(key);
