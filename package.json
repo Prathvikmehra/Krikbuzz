@@ -10,11 +10,12 @@
     "dev:client": "npm --prefix client run dev",
     "test": "npm --prefix server test && npm --prefix client test",
     "loadtest": "node scripts/loadtest.mjs",
-    "llmcheck": "npm --prefix server run llmcheck",
+    "llmcheck": "npm --prefix server run llmcheck --",
     "modcheck": "npm --prefix server run modcheck --",
-    "commentcheck": "npm --prefix server run commentcheck",
+    "commentcheck": "npm --prefix server run commentcheck --",
     "askcheck": "npm --prefix server run askcheck --",
-    "bank:generate": "npm --prefix server run bank:generate",
-    "bank:review": "npm --prefix server run bank:review"
+    "bank:generate": "npm --prefix server run bank:generate --",
+    "bank:review": "npm --prefix server run bank:review --",
+    "bank:audit": "npm --prefix server run bank:audit --"
   }
 }

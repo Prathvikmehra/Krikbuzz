@@ -12,7 +12,8 @@
     "commentcheck": "tsx scripts/commentcheck.ts",
     "askcheck": "tsx scripts/askcheck.ts",
     "bank:generate": "tsx scripts/generateBank.ts",
-    "bank:review": "tsx scripts/reviewBank.ts"
+    "bank:review": "tsx scripts/reviewBank.ts",
+    "bank:audit": "tsx scripts/auditBank.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
