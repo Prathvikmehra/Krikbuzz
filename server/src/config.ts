@@ -35,12 +35,28 @@ const envSchema = z
       .string()
       .optional()
       .transform((v) => (v === '' ? undefined : v)),
+    JUDGE_ADMIN_EMAIL: z
+      .string()
+      .trim()
+      .email('JUDGE_ADMIN_EMAIL must be a valid email')
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+    JUDGE_ADMIN_PASSWORD: z
+      .string()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     SIM_INTERVAL_MS: z.coerce.number().int().min(100).default(2500),
     SIM_OVERS: z.coerce.number().int().min(1).max(50).default(10),
     SIM_AUTOSTART: boolString.default(true),
+    SIM_STOP_MAX_SECONDS: z.coerce.number().int().min(1).default(90),
     RETAIN_GAMES: z.coerce.number().int().min(1).default(5),
+    RENDER_GIT_COMMIT: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
     WS_MAX_CONNECTIONS: z.coerce.number().int().min(1).default(5000),
     WS_RING_SIZE: z.coerce.number().int().min(1).default(500),
     REDIS_URL: z
@@ -126,6 +142,34 @@ const envSchema = z
           message: 'ADMIN_EMAIL is required in production'
         });
       }
+      if (data.JUDGE_ADMIN_PASSWORD && data.JUDGE_ADMIN_PASSWORD.length < 12) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['JUDGE_ADMIN_PASSWORD'],
+          message: 'JUDGE_ADMIN_PASSWORD must be at least 12 characters in production'
+        });
+      }
+    }
+
+    const hasJudgeEmail = Boolean(data.JUDGE_ADMIN_EMAIL);
+    const hasJudgePass = Boolean(data.JUDGE_ADMIN_PASSWORD);
+    if (hasJudgeEmail !== hasJudgePass) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [hasJudgeEmail ? 'JUDGE_ADMIN_PASSWORD' : 'JUDGE_ADMIN_EMAIL'],
+        message: 'JUDGE_ADMIN_EMAIL and JUDGE_ADMIN_PASSWORD must both be set together'
+      });
+    }
+    if (
+      data.ADMIN_EMAIL &&
+      data.JUDGE_ADMIN_EMAIL &&
+      data.ADMIN_EMAIL.toLowerCase() === data.JUDGE_ADMIN_EMAIL.toLowerCase()
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JUDGE_ADMIN_EMAIL'],
+        message: 'JUDGE_ADMIN_EMAIL must differ from ADMIN_EMAIL'
+      });
     }
   });
 

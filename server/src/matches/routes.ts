@@ -2,6 +2,7 @@
  * Match and ball-stream REST endpoints (/api/matches/*).
  * Serves match summaries, reconstructed scorecards, cursor-based ball replay, and admin simulator controls.
  */
+import Redis from 'ioredis';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../auth/middleware';
@@ -12,6 +13,8 @@ import { ballRowToInput, toBallDto } from '../domain/dto';
 import { computeMatchState } from '../domain/score';
 import { AppError } from '../http/errors';
 import { parseWithSchema } from '../http/validate';
+import { RedisSlidingWindowLimiter } from '../ratelimit/redisLimiter';
+import { InMemorySlidingWindowLimiter, SlidingWindowLimiter } from '../ratelimit/slidingWindow';
 import { advanceMatch } from '../sim/advance';
 import { battingOrderForGame } from '../sim/squads';
 import {
@@ -34,9 +37,19 @@ const MAX_BALL_LIMIT = 2000;
 
 export function createMatchesRouter(
   config: AppConfig,
-  deps: { warmTracker?: WarmTracker; cluster?: ClusterFacade } = {}
+  deps: {
+    warmTracker?: WarmTracker;
+    cluster?: ClusterFacade;
+    redisClient?: Redis;
+    adminLimiter?: SlidingWindowLimiter;
+  } = {}
 ): Router {
   const router = Router();
+  const adminLimiter =
+    deps.adminLimiter ??
+    (deps.redisClient
+      ? new RedisSlidingWindowLimiter(deps.redisClient, 'admin_sim', 30, 60_000)
+      : new InMemorySlidingWindowLimiter(30, 60_000));
 
   router.get('/', async (_req, res, next) => {
     try {
@@ -176,6 +189,18 @@ export function createMatchesRouter(
     requireRole('admin'),
     async (req, res, next) => {
       try {
+        const rl = await adminLimiter.tryReserve(req.user!.id);
+        if (!rl.ok) {
+          res.setHeader('Retry-After', String(Math.ceil(rl.retryAfterMs / 1000)));
+          res.status(429).json({
+            error: {
+              code: 'RATE_LIMITED',
+              message: 'Too many admin simulate requests. Please slow down.',
+              details: { retryAfterMs: rl.retryAfterMs }
+            }
+          });
+          return;
+        }
         const matchId = String(req.params.id);
         const body = parseWithSchema(simulateBodySchema, req.body ?? {});
         const match = await findMatchById(matchId);

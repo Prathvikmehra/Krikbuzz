@@ -192,15 +192,22 @@ async function run() {
       body: JSON.stringify({ email: adminEmail, password: adminPassword })
     });
     const adminToken = adminLogin.body?.token;
-    const adminSim = await req('/api/matches/demo/simulate', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({ action: 'tick' })
-    });
-    if (adminLogin.status === 200 && adminSim.status === 200 && adminSim.body?.ok === true) {
-      pass('POST /api/matches/demo/simulate as admin -> 200', `latestSeq=${adminSim.body.latestSeq}`);
+    if (adminLogin.status !== 200 || !adminToken) {
+      fail(
+        'POST /api/auth/login (admin)',
+        `admin login failed (HTTP ${adminLogin.status}): check ADMIN_EMAIL / ADMIN_PASSWORD`
+      );
     } else {
-      fail('POST /api/matches/demo/simulate as admin -> 200', `login=${adminLogin.status} sim=${adminSim.status}`);
+      const adminSim = await req('/api/matches/demo/simulate', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ action: 'tick' })
+      });
+      if (adminSim.status === 200 && adminSim.body?.ok === true) {
+        pass('POST /api/matches/demo/simulate as admin -> 200', `latestSeq=${adminSim.body.latestSeq}`);
+      } else {
+        fail('POST /api/matches/demo/simulate as admin -> 200', `sim=${adminSim.status}`);
+      }
     }
   } else {
     console.log('SKIP  Admin simulate check (ADMIN_EMAIL / ADMIN_PASSWORD not provided)');

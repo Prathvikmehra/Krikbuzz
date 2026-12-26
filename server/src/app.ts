@@ -109,10 +109,16 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
     });
   });
 
-  app.use('/api/admin', createAdminBoostRouter(config, boostStore));
+  app.use(
+    '/api/admin',
+    createAdminBoostRouter(config, boostStore, { redisClient: deps.redisClient })
+  );
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/push', createPushRouter(config, { ...deps.push, redisClient: deps.redisClient }));
-  app.use('/api/matches', createMatchesRouter(config, { warmTracker, cluster }));
+  app.use(
+    '/api/matches',
+    createMatchesRouter(config, { warmTracker, cluster, redisClient: deps.redisClient })
+  );
   app.use('/api/matches', createPredictionRouter(config));
   app.use(
     '/api/matches',

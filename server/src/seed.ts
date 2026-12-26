@@ -2,10 +2,44 @@
  * Idempotent database seeder run on server startup.
  * Ensures the live demo match, two upcoming matches, and optional admin user always exist.
  */
-import { hashPassword } from './auth/password';
+import { hashPassword, verifyPassword } from './auth/password';
 import { AppConfig } from './config';
 import { query } from './db';
 import { logger } from './logger';
+
+async function syncAdminUser(
+  rawEmail: string,
+  password: string,
+  defaultName: string
+): Promise<void> {
+  const normalizedEmail = rawEmail.trim().toLowerCase();
+  const existing = await query<{ id: string; role: string; password_hash: string }>(
+    'SELECT id, role, password_hash FROM users WHERE lower(email) = $1',
+    [normalizedEmail]
+  );
+
+  if (existing.rows.length === 0) {
+    const passwordHash = await hashPassword(password);
+    await query(
+      `INSERT INTO users (email, name, password_hash, role)
+       VALUES ($1, $2, $3, 'admin')`,
+      [normalizedEmail, defaultName, passwordHash]
+    );
+    logger.info({ email: normalizedEmail }, 'Admin credentials synced');
+    return;
+  }
+
+  const row = existing.rows[0];
+  const passwordMatches = await verifyPassword(password, row.password_hash);
+  if (!passwordMatches || row.role !== 'admin') {
+    const nextHash = passwordMatches ? row.password_hash : await hashPassword(password);
+    await query("UPDATE users SET password_hash = $2, role = 'admin' WHERE id = $1", [
+      row.id,
+      nextHash
+    ]);
+    logger.info({ email: normalizedEmail }, 'Admin credentials synced');
+  }
+}
 
 export async function seedDatabase(config: AppConfig): Promise<void> {
   await query(
@@ -42,27 +76,19 @@ export async function seedDatabase(config: AppConfig): Promise<void> {
        starts_at = EXCLUDED.starts_at`
   );
 
-  if (!config.ADMIN_EMAIL || !config.ADMIN_PASSWORD) {
+  if (config.ADMIN_EMAIL && config.ADMIN_PASSWORD) {
+    if (
+      config.JUDGE_ADMIN_EMAIL &&
+      config.ADMIN_EMAIL.trim().toLowerCase() === config.JUDGE_ADMIN_EMAIL.trim().toLowerCase()
+    ) {
+      throw new Error('ADMIN_EMAIL and JUDGE_ADMIN_EMAIL must be different');
+    }
+    await syncAdminUser(config.ADMIN_EMAIL, config.ADMIN_PASSWORD, 'Admin');
+  } else {
     logger.warn('ADMIN_EMAIL or ADMIN_PASSWORD not set; skipping admin user seed');
-    return;
   }
 
-  const normalizedEmail = config.ADMIN_EMAIL.trim().toLowerCase();
-  const existing = await query<{ id: string; role: string }>(
-    'SELECT id, role FROM users WHERE lower(email) = $1',
-    [normalizedEmail]
-  );
-
-  if (existing.rows.length === 0) {
-    const passwordHash = await hashPassword(config.ADMIN_PASSWORD);
-    await query(
-      `INSERT INTO users (email, name, password_hash, role)
-       VALUES ($1, $2, $3, 'admin')`,
-      [normalizedEmail, 'Admin', passwordHash]
-    );
-    logger.info({ email: normalizedEmail }, 'Seeded admin user');
-  } else if (existing.rows[0].role !== 'admin') {
-    await query("UPDATE users SET role = 'admin' WHERE id = $1", [existing.rows[0].id]);
-    logger.info({ email: normalizedEmail }, 'Promoted existing user to admin');
+  if (config.JUDGE_ADMIN_EMAIL && config.JUDGE_ADMIN_PASSWORD) {
+    await syncAdminUser(config.JUDGE_ADMIN_EMAIL, config.JUDGE_ADMIN_PASSWORD, 'Judge Admin');
   }
 }

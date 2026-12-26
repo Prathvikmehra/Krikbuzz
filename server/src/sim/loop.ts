@@ -1,6 +1,6 @@
 /**
- * Drift-corrected background simulator loop driven by leader election.
- * Advances all running simulated matches at SIM_INTERVAL_MS without crashing on transient errors.
+ * Drift-corrected background simulator loop driven by leader election with an auto-resume watchdog.
+ * Advances running simulated matches at SIM_INTERVAL_MS and unpauses stuck demos past SIM_STOP_MAX_SECONDS.
  */
 import { AppConfig } from '../config';
 import { query } from '../db';
@@ -13,12 +13,52 @@ export interface SimulatorController {
   isLeader: () => boolean;
 }
 
-export function startSimulatorLoop(config: AppConfig): SimulatorController {
+export async function runDemoWatchdogStep(
+  pausedSinceByMatch: Map<string, number>,
+  nowMs: number,
+  maxPausedSeconds: number
+): Promise<string[]> {
+  const maxPausedMs = Math.max(1, maxPausedSeconds) * 1000;
+  const res = await query<{ id: string; sim_running: boolean }>(
+    'SELECT id, sim_running FROM matches WHERE is_simulated = true'
+  );
+  const resumed: string[] = [];
+
+  for (const row of res.rows) {
+    if (row.sim_running) {
+      pausedSinceByMatch.delete(row.id);
+      continue;
+    }
+    const pausedAt = pausedSinceByMatch.get(row.id);
+    if (pausedAt === undefined) {
+      pausedSinceByMatch.set(row.id, nowMs);
+      continue;
+    }
+    if (nowMs - pausedAt > maxPausedMs) {
+      await query(
+        'UPDATE matches SET sim_running = true WHERE id = $1 AND is_simulated = true AND sim_running = false',
+        [row.id]
+      );
+      pausedSinceByMatch.delete(row.id);
+      resumed.push(row.id);
+      logger.warn({ matchId: row.id, maxPausedSeconds }, 'demo auto-resumed');
+    }
+  }
+
+  return resumed;
+}
+
+export function startSimulatorLoop(
+  config: AppConfig,
+  options: { now?: () => number } = {}
+): SimulatorController {
+  const nowFn = options.now ?? Date.now;
+  const pausedSinceByMatch = new Map<string, number>();
   const elector = new LeaderElector(config.DATABASE_URL);
   let timer: NodeJS.Timeout | null = null;
   let stopped = false;
   let inFlight = false;
-  let nextAt = Date.now() + config.SIM_INTERVAL_MS;
+  let nextAt = nowFn() + config.SIM_INTERVAL_MS;
 
   elector.start();
 
@@ -28,6 +68,7 @@ export function startSimulatorLoop(config: AppConfig): SimulatorController {
     if (elector.isLeader && !inFlight) {
       inFlight = true;
       try {
+        await runDemoWatchdogStep(pausedSinceByMatch, nowFn(), config.SIM_STOP_MAX_SECONDS);
         const res = await query<{ id: string }>(
           'SELECT id FROM matches WHERE is_simulated = true AND sim_running = true'
         );
@@ -57,7 +98,7 @@ export function startSimulatorLoop(config: AppConfig): SimulatorController {
     if (stopped) return;
 
     // Drift-corrected scheduling: advance nextAt by one interval, resetting if >5 intervals behind.
-    const now = Date.now();
+    const now = nowFn();
     nextAt += config.SIM_INTERVAL_MS;
     if (now - nextAt > 5 * config.SIM_INTERVAL_MS) {
       nextAt = now + config.SIM_INTERVAL_MS;
