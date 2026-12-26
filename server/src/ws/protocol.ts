@@ -10,6 +10,7 @@ export interface HelloMessage {
   gameNo: number;
   latestSeq: number;
   serverTime: number;
+  instanceId: string;
 }
 
 export interface LiveBallMessage extends BallDto {

@@ -1,19 +1,21 @@
 /**
  * Native WebSocket hub for /ws?matchId=<id>&since=<seq>.
- * Handles gap-free replay via JOINING->LIVE transition, room broadcast from ballBus, heartbeats, and shutdown.
+ * Receives balls & room messages solely via ClusterFacade, with serial gap healing and heartbeats.
  */
 import http from 'http';
 import { Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import { AppConfig } from '../config';
+import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { WarmMatchTracker } from '../commentary/warm';
-import { ballBus } from '../domain/events';
+import { AppConfig } from '../config';
 import { BallDto } from '../domain/types';
 import { logger } from '../logger';
 import { findMatchById } from '../matches/repo';
-import { roomBus, RoomMessage } from '../rooms/roomBus';
+import { invalidateLeaderboardCache } from '../predictions/repo';
+import { RoomMessage } from '../rooms/roomBus';
+import { MatchHealer } from './healer';
 import { MatchHistoryStore } from './history';
-import { LiveBallMessage } from './protocol';
+import { RingEntry } from './ring';
 
 const HEARTBEAT_MS = 15_000;
 const STATS_MS = 30_000;
@@ -29,13 +31,26 @@ interface ClientConn {
   matchId: string;
   state: 'JOINING' | 'LIVE';
   queue: QueuedItem[];
+  lastSent: number;
   isAlive: boolean;
   closed: boolean;
+}
+
+export interface RoomStatusInfo {
+  clients: number;
+  ringLastSeq: number | null;
+}
+
+export interface WsHubStats {
+  wsConnections: number;
+  rooms: Record<string, RoomStatusInfo>;
 }
 
 export interface WsHubController {
   close: () => Promise<void>;
   connectionCount: () => number;
+  getStats: () => WsHubStats;
+  reconcileNow: () => Promise<void>;
 }
 
 function rejectUpgrade(socket: Duplex, status: number, reason: string, body: string): void {
@@ -50,6 +65,10 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string, body: str
 export interface StartHubOptions {
   maxBufferedBytes?: number;
   warmTracker?: WarmMatchTracker;
+  cluster?: ClusterFacade;
+  reconcileMs?: number;
+  reconcileStaleMs?: number;
+  healRetryDelayMs?: number;
 }
 
 export async function startHub(
@@ -59,8 +78,17 @@ export async function startHub(
 ): Promise<WsHubController> {
   const maxBufferedBytes = options.maxBufferedBytes ?? MAX_BUFFERED_BYTES;
   const warmTracker = options.warmTracker;
+  const cluster = options.cluster ?? getCluster();
+  const reconcileMs = options.reconcileMs ?? config.CLUSTER_RECONCILE_MS;
+  const reconcileStaleMs =
+    options.reconcileStaleMs ?? (reconcileMs < 3000 ? 0 : 3000);
+
   const history = new MatchHistoryStore(config.WS_RING_SIZE);
-  await history.preloadLiveMatches();
+  const initialSeqs = await history.preloadLiveMatches();
+  const healer = new MatchHealer(history, initialSeqs, {
+    retryDelayMs: options.healRetryDelayMs ?? 500,
+    staleMs: reconcileStaleMs
+  });
 
   // Disable permessage-deflate so one pre-serialized JSON string fans out without per-socket zlib CPU cost.
   const wss = new WebSocketServer({
@@ -110,6 +138,17 @@ export async function startHub(
     }
   };
 
+  const safeSendBall = (client: ClientConn, seq: number, json: string): boolean => {
+    if (seq <= client.lastSent) {
+      return true;
+    }
+    const sent = safeSend(client, json);
+    if (sent) {
+      client.lastSent = seq;
+    }
+    return sent;
+  };
+
   const runConnectFlow = async (client: ClientConn, since: number | null): Promise<void> => {
     try {
       // Re-read match row AFTER entering JOINING room so no ball can slip between DB read and queue.
@@ -120,6 +159,7 @@ export async function startHub(
       }
 
       const latestSeq = Number(match.last_seq);
+      healer.ensureBaseline(client.matchId, latestSeq);
       safeSend(
         client,
         JSON.stringify({
@@ -127,30 +167,29 @@ export async function startHub(
           matchId: client.matchId,
           gameNo: match.current_game_no,
           latestSeq,
-          serverTime: Date.now()
+          serverTime: Date.now(),
+          instanceId: cluster.instanceId
         })
       );
 
       if (since === null) {
         // Synchronous flush + switch with zero await so no ball interleaves before caught_up.
-        let lastSent = latestSeq;
+        client.lastSent = latestSeq;
         for (const q of client.queue) {
           if (q.kind === 'ball') {
-            if (q.seq > lastSent) {
-              safeSend(client, q.json);
-              lastSent = q.seq;
-            }
+            safeSendBall(client, q.seq, q.json);
           } else {
             safeSend(client, q.json);
           }
         }
         client.queue.length = 0;
-        safeSend(client, JSON.stringify({ type: 'caught_up', latestSeq: lastSent }));
+        safeSend(client, JSON.stringify({ type: 'caught_up', latestSeq: client.lastSent }));
         client.state = 'LIVE';
         return;
       }
 
       if (since > latestSeq) {
+        client.lastSent = latestSeq;
         safeSend(client, JSON.stringify({ type: 'reset', latestSeq }));
         client.queue.length = 0;
         client.state = 'LIVE';
@@ -163,7 +202,7 @@ export async function startHub(
         return;
       }
 
-      let lastSent = since;
+      client.lastSent = since;
       if (missed.length > 0 && missed[0].seq > since + 1) {
         safeSend(
           client,
@@ -180,10 +219,9 @@ export async function startHub(
           removeClient(client);
           return;
         }
-        if (!safeSend(client, entry.json)) {
+        if (!safeSendBall(client, entry.seq, entry.json)) {
           return;
         }
-        lastSent = entry.seq;
       }
 
       // Step 5: flush queued balls + caught_up + switch to LIVE in one synchronous block (no await).
@@ -193,10 +231,7 @@ export async function startHub(
       }
       for (const q of client.queue) {
         if (q.kind === 'ball') {
-          if (q.seq > lastSent) {
-            safeSend(client, q.json);
-            lastSent = q.seq;
-          }
+          safeSendBall(client, q.seq, q.json);
         } else {
           safeSend(client, q.json);
         }
@@ -206,7 +241,7 @@ export async function startHub(
         client,
         JSON.stringify({
           type: 'caught_up',
-          latestSeq: Math.max(latestSeq, lastSent)
+          latestSeq: Math.max(latestSeq, client.lastSent)
         })
       );
       client.state = 'LIVE';
@@ -224,7 +259,11 @@ export async function startHub(
   const enqueueOrSend = (client: ClientConn, item: QueuedItem): void => {
     if (client.closed) return;
     if (client.state === 'LIVE') {
-      safeSend(client, item.json);
+      if (item.kind === 'ball') {
+        safeSendBall(client, item.seq, item.json);
+      } else {
+        safeSend(client, item.json);
+      }
     } else {
       client.queue.push(item);
       if (client.queue.length > MAX_JOIN_QUEUE) {
@@ -239,23 +278,32 @@ export async function startHub(
     }
   };
 
-  const onBall = (dto: BallDto): void => {
-    const msg: LiveBallMessage = { ...dto, emittedAt: Date.now() };
-    const json = JSON.stringify(msg);
-    history.onLiveBall(dto, json, msg);
-
-    const room = rooms.get(dto.matchId);
+  const emitBallEntry = (entry: RingEntry): void => {
+    if (shuttingDown) return;
+    const matchId = entry.dto?.matchId ?? JSON.parse(entry.json).matchId;
+    const room = rooms.get(matchId);
     if (!room) return;
 
-    const item: QueuedItem = { kind: 'ball', seq: dto.seq, json };
+    const item: QueuedItem = { kind: 'ball', seq: entry.seq, json: entry.json };
     for (const client of Array.from(room)) {
       enqueueOrSend(client, item);
     }
   };
 
+  const onBall = (dto: BallDto): void => {
+    if (shuttingDown) return;
+    void healer.ingestBall(dto, emitBallEntry).catch((err) => {
+      logger.warn({ err, matchId: dto.matchId, seq: dto.seq }, 'Ball ingestion failed');
+    });
+  };
+
   const onRoom = (matchId: string, message: RoomMessage): void => {
+    if (shuttingDown) return;
+
     if (message.type === 'commentary') {
       history.updateBallCommentary(message.matchId, message.ballSeq, message.text, message.source);
+    } else if (message.type === 'over_scored' || message.type === 'leaderboard') {
+      invalidateLeaderboardCache(matchId);
     }
 
     const room = rooms.get(matchId);
@@ -268,8 +316,13 @@ export async function startHub(
     }
   };
 
-  ballBus.onBall(onBall);
-  roomBus.onRoom(onRoom);
+  const offBall = cluster.onBall(onBall);
+  const offRoom = cluster.onRoom(onRoom);
+  cluster.onReconnect(() => {
+    if (!shuttingDown) {
+      void healer.reconcileAll(true, emitBallEntry);
+    }
+  });
 
   const onUpgrade = async (
     req: http.IncomingMessage,
@@ -334,6 +387,7 @@ export async function startHub(
           matchId,
           state: 'JOINING',
           queue: [],
+          lastSent: 0,
           isAlive: true,
           closed: false
         };
@@ -386,6 +440,11 @@ export async function startHub(
 
   const hbTimer = setInterval(() => {
     const hbJson = JSON.stringify({ type: 'hb', t: Date.now() });
+    for (const [matchId, room] of rooms.entries()) {
+      if (room.size > 0) {
+        warmTracker?.setRoomCount(matchId, room.size);
+      }
+    }
     for (const client of Array.from(allClients)) {
       if (!client.isAlive) {
         removeClient(client);
@@ -414,12 +473,38 @@ export async function startHub(
     logger.info({ totalConnections: allClients.size, rooms: counts }, 'WebSocket hub stats');
   }, STATS_MS);
 
+  const reconcileTimer = setInterval(() => {
+    if (!shuttingDown) {
+      void healer.reconcileAll(false, emitBallEntry);
+    }
+  }, reconcileMs);
+
+  const getStats = (): WsHubStats => {
+    const roomStats: Record<string, RoomStatusInfo> = {};
+    const matchIds = new Set<string>(['demo', ...rooms.keys()]);
+    for (const id of matchIds) {
+      const clients = rooms.get(id)?.size ?? 0;
+      const ringLast = history.getRingLastSeq(id);
+      if (clients > 0 || ringLast !== null) {
+        roomStats[id] = {
+          clients,
+          ringLastSeq: ringLast ?? (healer.getLastSeq(id) || null)
+        };
+      }
+    }
+    return {
+      wsConnections: allClients.size,
+      rooms: roomStats
+    };
+  };
+
   const close = async (): Promise<void> => {
     shuttingDown = true;
     clearInterval(hbTimer);
     clearInterval(statsTimer);
-    ballBus.offBall(onBall);
-    roomBus.offRoom(onRoom);
+    clearInterval(reconcileTimer);
+    offBall();
+    offRoom();
     server.off('upgrade', onUpgrade);
 
     for (const client of Array.from(allClients)) {
@@ -451,6 +536,8 @@ export async function startHub(
 
   return {
     close,
-    connectionCount: () => allClients.size
+    connectionCount: () => allClients.size,
+    getStats,
+    reconcileNow: () => healer.reconcileAll(true, emitBallEntry)
   };
 }
