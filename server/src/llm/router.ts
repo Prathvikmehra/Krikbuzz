@@ -728,7 +728,7 @@ export class LlmRouter {
           }
 
           const remainingBudget = Math.max(0, deadline - this.now());
-          if (remainingBudget < 50) {
+          if (remainingBudget <= 0 || (idx > 0 && remainingBudget < 50)) {
             sawOtherUnavailable = true;
             sawTimeout = true;
             this.bumpReason(purpose, 'timeout');

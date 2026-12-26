@@ -406,7 +406,7 @@ describe('ask integration', () => {
     });
     // Consume 6 of 10 ask share (60% -> ratio 0.6 >= cutoff 0.6)
     for (let i = 0; i < 6; i++) {
-      await shareRouter.complete('ask', { system: 's', user: 'u', maxTokens: 10, timeoutMs: 50 });
+      await shareRouter.complete('ask', { system: 's', user: 'u', maxTokens: 10, timeoutMs: 500 });
     }
     const callsAt60Pct = phraseFake.calls.length;
     const noPhraseRes = await request(shareApp)
