@@ -15,7 +15,9 @@
     "bank:review": "tsx scripts/reviewBank.ts",
     "bank:audit": "tsx scripts/auditBank.ts",
     "bank:remove": "tsx scripts/removeBankLine.ts",
-    "vapid": "tsx scripts/vapid.ts"
+    "vapid": "tsx scripts/vapid.ts",
+    "db:stats": "tsx scripts/cleanData.ts --stats",
+    "db:clean": "tsx scripts/cleanData.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

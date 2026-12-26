@@ -18,6 +18,8 @@
     "bank:review": "npm --prefix server run bank:review --",
     "bank:audit": "npm --prefix server run bank:audit --",
     "bank:remove": "npm --prefix server run bank:remove --",
-    "vapid": "npm --prefix server run vapid"
+    "vapid": "npm --prefix server run vapid",
+    "db:stats": "npm --prefix server run db:stats",
+    "db:clean": "npm --prefix server run db:clean --"
   }
 }
