@@ -83,7 +83,7 @@ function connectSocket(since = null) {
         state.lastSeq = Math.max(state.lastSeq, seq);
         state.balls.push({ seq, t: now });
       } else if (msg.type === 'chat') {
-        state.chats.push({ id: msg.id, text: msg.text, t: now });
+        state.chats.push({ id: Number(msg.id), text: msg.text, t: now });
       }
     });
   });
@@ -222,33 +222,89 @@ async function main() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: chatEmail, password: 'ClusterPass123!', name: 'Cluster Checker' })
   });
-  const signupBody = await signupRes.json();
-  const chatMarker = `cluster-check-${Date.now()}`;
-  const chatPostTime = Date.now();
-  const chatPostRes = await fetch(`${baseUrl}/api/matches/demo/chat`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${signupBody.token}`
-    },
-    body: JSON.stringify({ text: chatMarker })
-  });
+  const signupRaw = await signupRes.text();
+  let signupBody = null;
+  try {
+    signupBody = JSON.parse(signupRaw);
+  } catch {
+    signupBody = null;
+  }
 
-  if (chatPostRes.status === 201) {
-    await new Promise((r) => setTimeout(r, 1200));
-    const arrivedTimes = [];
-    for (const s of sockets) {
-      const hit = s.chats.find((c) => c.text === chatMarker);
-      if (hit) arrivedTimes.push(hit.t - chatPostTime);
-    }
-    const maxChatMs = arrivedTimes.length > 0 ? Math.max(...arrivedTimes) : -1;
-    if (arrivedTimes.length === sockets.length && maxChatMs < 1000) {
-      pass('Cross-instance chat fan-out < 1000ms', `delivered=${arrivedTimes.length}/${sockets.length}, maxMs=${maxChatMs}`);
-    } else {
-      fail('Cross-instance chat fan-out', `delivered=${arrivedTimes.length}/${sockets.length}, maxMs=${maxChatMs}`);
-    }
+  if (signupRes.status !== 201 || !signupBody?.token) {
+    fail(
+      'Cross-instance chat signup',
+      `status=${signupRes.status} body=${signupBody ? JSON.stringify(signupBody) : signupRaw}`
+    );
   } else {
-    fail('Cross-instance chat POST', `status=${chatPostRes.status}`);
+    const chatText = 'Great match everyone, what a game';
+    const chatPostTime = Date.now();
+    const chatPostRes = await fetch(`${baseUrl}/api/matches/demo/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${signupBody.token}`
+      },
+      body: JSON.stringify({ text: chatText })
+    });
+    const chatRawBody = await chatPostRes.text();
+    let chatBody = null;
+    try {
+      chatBody = JSON.parse(chatRawBody);
+    } catch {
+      chatBody = null;
+    }
+
+    if (chatPostRes.status !== 201) {
+      fail(
+        'Cross-instance chat POST',
+        `status=${chatPostRes.status} body=${chatBody ? JSON.stringify(chatBody) : chatRawBody}`
+      );
+    } else {
+      const chatMessageId = Number(chatBody?.message?.id);
+      if (!Number.isFinite(chatMessageId)) {
+        fail(
+          'Cross-instance chat POST',
+          `status=${chatPostRes.status} missing numeric message.id body=${chatBody ? JSON.stringify(chatBody) : chatRawBody}`
+        );
+      } else {
+        await new Promise((r) => setTimeout(r, 1200));
+        const arrivedTimes = [];
+        console.log(`\nPer-instance chat arrival times (message.id=${chatMessageId}):`);
+        for (const instId of distinctInstances) {
+          const instSockets = sockets.filter((s) => s.instanceId === instId);
+          const instDelays = [];
+          for (const s of instSockets) {
+            const hit = s.chats.find((c) => Number(c.id) === chatMessageId);
+            if (hit) {
+              const delayMs = hit.t - chatPostTime;
+              instDelays.push(delayMs);
+              arrivedTimes.push(delayMs);
+            }
+          }
+          if (instDelays.length > 0) {
+            const minMs = Math.min(...instDelays);
+            const maxMs = Math.max(...instDelays);
+            console.log(
+              `  instance=${instId} delivered=${instDelays.length}/${instSockets.length} minMs=${minMs} maxMs=${maxMs} delays=[${instDelays.join(', ')}]`
+            );
+          } else {
+            console.log(`  instance=${instId} delivered=0/${instSockets.length}`);
+          }
+        }
+        const maxChatMs = arrivedTimes.length > 0 ? Math.max(...arrivedTimes) : -1;
+        if (arrivedTimes.length === sockets.length && maxChatMs <= 1000) {
+          pass(
+            'Cross-instance chat fan-out <= 1000ms',
+            `id=${chatMessageId}, delivered=${arrivedTimes.length}/${sockets.length}, maxMs=${maxChatMs}`
+          );
+        } else {
+          fail(
+            'Cross-instance chat fan-out',
+            `id=${chatMessageId}, delivered=${arrivedTimes.length}/${sockets.length}, maxMs=${maxChatMs}`
+          );
+        }
+      }
+    }
   }
 
   // 4. Reconnect check across instances
