@@ -52,11 +52,16 @@ export class SharedWarmMatchTracker implements WarmTracker {
       return;
     }
     this.lastWriteAt.set(matchId, t);
-    this.remoteReadCache.set(matchId, { warm: true, expiresAt: t + READ_CACHE_MS });
 
-    void this.kv.setWarm(warmRedisKey(matchId), this.warmSeconds).catch((err) => {
-      this.warnThrottled('Failed to set shared Redis warm marker', err);
-    });
+    void this.kv
+      .setWarm(warmRedisKey(matchId), this.warmSeconds)
+      .then(() => {
+        this.remoteReadCache.set(matchId, { warm: true, expiresAt: this.now() + READ_CACHE_MS });
+      })
+      .catch((err) => {
+        this.remoteReadCache.delete(matchId);
+        this.warnThrottled('Failed to set shared Redis warm marker', err);
+      });
   }
 
   private warnThrottled(message: string, err: unknown): void {
