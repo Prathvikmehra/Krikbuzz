@@ -2,11 +2,11 @@
  * Pure feed state reducer for deduplicating, ordering, rolling over balls, and merging commentary.
  * Buffers out-of-order commentary events in a small map until their matching ball arrives.
  */
-import { BallDto } from '@domain/types';
+import { BallDto, CommentarySource } from '@domain/types';
 
 export interface PendingCommentary {
   text: string;
-  source: 'template' | 'llm';
+  source: CommentarySource;
 }
 
 export interface FeedState {
@@ -20,7 +20,7 @@ export interface FeedState {
 export type FeedAction =
   | { type: 'init'; gameNo: number; gameBalls: BallDto[]; latestSeq: number }
   | { type: 'ball'; dto: BallDto }
-  | { type: 'commentary'; ballSeq: number; text: string; source: 'template' | 'llm' };
+  | { type: 'commentary'; ballSeq: number; text: string; source: CommentarySource };
 
 export const initialFeedState: FeedState = {
   gameNo: 1,

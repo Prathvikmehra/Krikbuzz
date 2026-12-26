@@ -3,7 +3,7 @@
  * Connects with ?since=<lastSeq> and notifies the feed hook on reset, gap, or status transitions.
  */
 import { Bucket } from '@domain/predictions';
-import { BallDto } from '@domain/types';
+import { BallDto, CommentarySource } from '@domain/types';
 import { LeaderboardEntry } from '../api';
 import { ChatMessage } from '../feed/chatReducer';
 import { nextBackoffDelay, STABLE_CONNECTION_MS } from './backoff';
@@ -36,7 +36,7 @@ export interface CommentaryRoomEvent {
   matchId: string;
   ballSeq: number;
   text: string;
-  source: 'template' | 'llm';
+  source: CommentarySource;
 }
 
 export interface InningsSummaryRoomEvent {

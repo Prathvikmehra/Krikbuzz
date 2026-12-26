@@ -27,8 +27,13 @@ export const BallRow = React.memo(function BallRow({ ball }: BallRowProps) {
         </p>
         {ball.commentary ? (
           <p className="ball-commentary">
-            {ball.commentarySource === 'llm' ? (
-              <span className="badge badge-ai" style={{ marginRight: '0.4rem' }}>
+            {ball.commentarySource === 'llm' || ball.commentarySource === 'bank' ? (
+              <span
+                className="badge badge-ai"
+                title="AI-written commentary"
+                aria-label="AI-written commentary"
+                style={{ marginRight: '0.4rem' }}
+              >
                 AI
               </span>
             ) : null}

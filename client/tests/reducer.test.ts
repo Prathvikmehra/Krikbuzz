@@ -110,11 +110,11 @@ describe('feedReducer', () => {
       type: 'commentary',
       ballSeq: 2,
       text: 'FOUR! Cracked through the gap.',
-      source: 'template'
+      source: 'bank'
     });
     expect(state.pendingCommentary[2]).toEqual({
       text: 'FOUR! Cracked through the gap.',
-      source: 'template'
+      source: 'bank'
     });
 
     state = feedReducer(state, {
@@ -122,7 +122,7 @@ describe('feedReducer', () => {
       dto: makeDto({ seq: 2, delivery: 2, runsBat: 4, totalRuns: 4 })
     });
     expect(state.balls[1].commentary).toBe('FOUR! Cracked through the gap.');
-    expect(state.balls[1].commentarySource).toBe('template');
+    expect(state.balls[1].commentarySource).toBe('bank');
     expect(state.pendingCommentary[2]).toBeUndefined();
   });
 });
