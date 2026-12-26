@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import request from 'supertest';
 import { createApp } from '../src/app';
+import { InMemoryBoostStore } from '../src/commentary/boostRepo';
 import { CommentaryService } from '../src/commentary/service';
 import { WarmMatchTracker } from '../src/commentary/warm';
 import { AppConfig } from '../src/config';
@@ -73,7 +74,7 @@ describe('commentary & summary integration', () => {
     const fakeGroq = new FakeProvider('groq', [
       async () => {
         await slowWait;
-        return 'FOUR! Aarav Patel drives Meet Pandya through covers cleanly.';
+        return 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.';
       }
     ]);
     const router = new LlmRouter({
@@ -145,7 +146,7 @@ describe('commentary & summary integration', () => {
         matchId: 'demo',
         ballSeq: 1,
         source: 'llm',
-        text: 'FOUR! Aarav Patel drives Meet Pandya through covers cleanly.'
+        text: 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.'
       });
       expect(commEvent.seq).toBeUndefined();
 
@@ -173,7 +174,7 @@ describe('commentary & summary integration', () => {
       const replayedBall = replayMsgs.find((m) => m.type === 'ball' && m.seq === 1);
       expect(replayedBall).toMatchObject({
         seq: 1,
-        commentary: 'FOUR! Aarav Patel drives Meet Pandya through covers cleanly.',
+        commentary: 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.',
         commentarySource: 'llm'
       });
 
@@ -182,7 +183,7 @@ describe('commentary & summary integration', () => {
       expect(ballsRes.status).toBe(200);
       expect(ballsRes.body.balls[0]).toMatchObject({
         seq: 1,
-        commentary: 'FOUR! Aarav Patel drives Meet Pandya through covers cleanly.',
+        commentary: 'FOUR! Aarav Patel drives Meet Pandya cleanly to the boundary.',
         commentarySource: 'llm'
       });
 
@@ -214,9 +215,9 @@ describe('commentary & summary integration', () => {
     // 2. Mode switching: 'moments' uses bank for non-moment dot balls and LLM for sixes/wickets
     warm.markHttpRead('demo');
     const momentsGroq = new FakeProvider('groq', [
-      'Smoked over deep square leg! Aarav Patel hits six off Meet Pandya.',
-      'Smoked over deep square leg! Repeated opening line by Meet Pandya.',
-      'Aarav Patel hammers Meet Pandya for four through extra cover.'
+      'Launched high into the stands! Aarav Patel hits six off Meet Pandya.',
+      'Launched high into the stands! Repeated opening line by Meet Pandya.',
+      'Aarav Patel hammers Meet Pandya to the boundary for four!'
     ]);
     const momentsRouter = new LlmRouter({
       providers: { groq: momentsGroq },
@@ -452,5 +453,107 @@ describe('commentary & summary integration', () => {
       orders: { summary: ['gemini'] }
     });
     expect(failRouter).toBeDefined();
+  });
+
+  it('supports admin commentary boost: RBAC, expiry, /api/status, hourly bypass, and daily share enforcement', async () => {
+    let clock = 1_000_000;
+    const boostStore = new InMemoryBoostStore(() => clock);
+    const boostGroq = new FakeProvider('groq', [
+      'Tight delivery on 1.1, Aarav Patel defends Meet Pandya cleanly.',
+      'Another quiet dot ball from Meet Pandya, Aarav Patel watches closely.'
+    ]);
+    const boostRouter = new LlmRouter({
+      lanes: [{ id: 'groq-20b', provider: boostGroq, rpm: 50, rpd: 50 }],
+      orders: { commentary: ['groq-20b'] },
+      dailyMax: { commentary: 2 },
+      hourlyMax: { commentary: 1 },
+      now: () => clock
+    });
+    const warm = new WarmMatchTracker(120, () => clock);
+    warm.markHttpRead('demo');
+
+    const app = createApp(cfg, { llmRouter: boostRouter, warmTracker: warm, boostStore });
+
+    // RBAC & validation
+    expect(
+      (await request(app).post('/api/admin/commentary-boost').send({ minutes: 5 })).status
+    ).toBe(401);
+
+    const fanRes = await request(app)
+      .post('/api/auth/signup')
+      .send({ email: 'fanboost@example.com', password: 'Password123!', name: 'Fan' });
+    expect(
+      (
+        await request(app)
+          .post('/api/admin/commentary-boost')
+          .set('Authorization', `Bearer ${fanRes.body.token}`)
+          .send({ minutes: 5 })
+      ).status
+    ).toBe(403);
+
+    const adminLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: cfg.ADMIN_EMAIL, password: cfg.ADMIN_PASSWORD });
+    const adminToken = adminLogin.body.token as string;
+
+    expect(
+      (
+        await request(app)
+          .post('/api/admin/commentary-boost')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ minutes: 21 })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/api/admin/commentary-boost')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ minutes: 0 })
+      ).status
+    ).toBe(400);
+
+    const enableRes = await request(app)
+      .post('/api/admin/commentary-boost')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ minutes: 5 });
+    expect(enableRes.status).toBe(200);
+    expect(enableRes.body.boost.active).toBe(true);
+
+    const statusOn = await request(app).get('/api/status');
+    expect(statusOn.status).toBe(200);
+    expect(statusOn.body.llm.enabled).toBe(true);
+    expect(statusOn.body.boost.active).toBe(true);
+
+    // During boost: dot balls (non-moment in 'moments' mode) become 'llm' & bypass hourlyMax=1,
+    // up to dailyMax=2!
+    const svc = new CommentaryService(boostRouter, warm, {
+      mode: 'moments',
+      boostStore
+    });
+    const d1 = await insertBallForMatch('demo', makeLegalBall(1, 1, 1, 0));
+    const d2 = await insertBallForMatch('demo', makeLegalBall(1, 1, 2, 0));
+    const d3 = await insertBallForMatch('demo', makeLegalBall(1, 1, 3, 0));
+
+    expect((await svc.generateAndStore(d1)).source).toBe('llm');
+    expect((await svc.generateAndStore(d2)).source).toBe('llm'); // hourlyMax=1 lifted, dailyMax=2 not hit yet
+    expect((await svc.generateAndStore(d3)).source).toBe('bank'); // dailyMax=2 STILL enforced!
+
+    // Expiry after 5 minutes switches back to 'moments' (and DELETE clears it too)
+    clock += 5 * 60_000 + 1;
+    expect((await request(app).get('/api/status')).body.boost).toEqual({
+      active: false,
+      until: null
+    });
+
+    await request(app)
+      .post('/api/admin/commentary-boost')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ minutes: 5 });
+    const delRes = await request(app)
+      .delete('/api/admin/commentary-boost')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.boost).toEqual({ active: false, until: null });
   });
 });

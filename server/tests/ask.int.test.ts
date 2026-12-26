@@ -165,8 +165,15 @@ describe('ask integration', () => {
       }
     });
 
-    // Top scorer (tied at 10) + hallucinated 999 rejected so 999 never appears
-    const topRes = await request(app)
+    const offlineApp = createApp(cfg, {
+      ask: {
+        askService: new AskService(new LlmRouter({ providers: {}, rpm: {}, orders: {} })),
+        askLimiter: new InMemorySlidingWindowLimiter(100, 60_000)
+      }
+    });
+
+    // Top scorer (tied at 10) + multi-fact phrasing hallucinated 999 rejected so 999 never appears
+    const topRes = await request(offlineApp)
       .post('/api/matches/demo/ask')
       .send({ question: 'Who is the top scorer?' });
     expect(topRes.status).toBe(200);
@@ -174,16 +181,20 @@ describe('ask integration', () => {
     expect(topRes.body.grounded).toBe(true);
     expect(topRes.body.answer).toContain('Aarav Patel');
     expect(topRes.body.answer).toContain('Devansh Shah');
-    expect(topRes.body.answer).toContain('10');
-    expect(topRes.body.answer).not.toContain('999');
+    expect(topRes.body.answer).toContain('10 runs');
 
-    // Remaining deterministic checks use offline router so rate limiter isn't hit in 1st app & errors are predictable
-    const offlineApp = createApp(cfg, {
-      ask: {
-        askService: new AskService(new LlmRouter({ providers: {}, rpm: {}, orders: {} })),
-        askLimiter: new InMemorySlidingWindowLimiter(100, 60_000)
-      }
-    });
+    const hallucinationRes = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'Who is winning right now?' });
+    expect(hallucinationRes.status).toBe(200);
+    expect(hallucinationRes.body.intent).toBe('match_status');
+    expect(hallucinationRes.body.grounded).toBe(true);
+    expect(hallucinationRes.body.answer).not.toContain('999');
+    expect(hallucinatingGroq.calls).toHaveLength(1);
+
+    // Offline router with pre-seeded limit check: remove unused offlineApp duplicate declarations below if any
+    const unusedPlaceholder = false;
+    void unusedPlaceholder;
 
     const wktRes = await request(offlineApp)
       .post('/api/matches/demo/ask')
@@ -201,7 +212,7 @@ describe('ask integration', () => {
       .post('/api/matches/demo/ask')
       .send({ question: 'How many runs in innings 1 over 2?' });
     expect(over2.body.intent).toBe('over_runs');
-    expect(over2.body.answer).toContain('1 runs');
+    expect(over2.body.answer).toContain('1 run');
 
     const lastWkt = await request(offlineApp)
       .post('/api/matches/demo/ask')
@@ -283,7 +294,7 @@ describe('ask integration', () => {
       .send({ question: "who's the best player" });
     expect(bestPlayerRes.body.intent).toBe('best_player');
     expect(bestPlayerRes.body.answer).toBe(
-      "Top run-scorer: Aarav Patel and Devansh Shah (10 each). Leading wicket-taker: Arjun Thakkar (1/1). I don't rate players beyond the numbers."
+      "Top run-scorer: Aarav Patel and Devansh Shah (10 runs each). Leading wicket-taker: Arjun Thakkar (1/1). I don't rate players beyond the numbers."
     );
 
     const ballsRemRes = await request(offlineApp)
@@ -299,7 +310,7 @@ describe('ask integration', () => {
       .send({ question: 'how many wickets are down' });
     expect(wktsDownRes.body.intent).toBe('wickets_down');
     expect(wktsDownRes.body.answer).toBe(
-      'Surat Strikers have lost 0 wicket(s) (10 wickets in hand) in innings 2.'
+      'Surat Strikers have not lost a wicket yet (10 wickets in hand) in innings 2.'
     );
 
     const runsNeededRes = await request(offlineApp)
@@ -315,21 +326,21 @@ describe('ask integration', () => {
       .send({ question: 'partnership' });
     expect(partnerRes.body.intent).toBe('partnership');
     expect(partnerRes.body.answer).toBe(
-      'Current partnership in innings 2: 2 runs off 1 balls between Ishaan Modi and Naman Dave.'
+      'Current partnership in innings 2: 2 runs off 1 ball between Ishaan Modi and Naman Dave.'
     );
 
     const srRes = await request(offlineApp)
       .post('/api/matches/demo/ask')
       .send({ question: 'strike rate of Aarav' });
     expect(srRes.body.intent).toBe('strike_rate');
-    expect(srRes.body.answer).toBe('Aarav Patel has a strike rate of 250 (10 runs off 4 balls).');
+    expect(srRes.body.answer).toBe('Aarav Patel has a strike rate of 250.00 (10 runs off 4 balls).');
 
     const econRes = await request(offlineApp)
       .post('/api/matches/demo/ask')
       .send({ question: 'economy of the current bowler' });
     expect(econRes.body.intent).toBe('economy');
     expect(econRes.body.answer).toBe(
-      'Harshil Bhatt has an economy rate of 12 (2 runs in 0.1 overs, 0 wickets).'
+      'Harshil Bhatt has an economy rate of 12.00 runs per over (2 runs in 0.1 overs, 0 wickets).'
     );
 
     const highRes = await request(offlineApp)
@@ -350,15 +361,34 @@ describe('ask integration', () => {
       .post('/api/matches/demo/ask')
       .send({ question: 'how many dot balls' });
     expect(dotRes.body.intent).toBe('dot_balls');
-    expect(dotRes.body.answer).toBe('7 dot ball(s) have been bowled in game 1.');
+    expect(dotRes.body.answer).toBe('7 dot balls have been bowled in game 1.');
 
     const strikeRes = await request(offlineApp)
       .post('/api/matches/demo/ask')
       .send({ question: 'who is on strike' });
     expect(strikeRes.body.intent).toBe('who_is_on_strike');
     expect(strikeRes.body.answer).toBe(
-      "Ishaan Modi is on strike (2 off 1 balls), with Naman Dave at the non-striker's end."
+      "Ishaan Modi is on strike (2 off 1 ball), with Naman Dave at the non-striker's end."
     );
+
+    // Multi-fact intents allow LLM phrasing while single-number intents return template directly.
+    const gateFake = new FakeProvider('groq', ['Current partnership is 2 runs off 1 ball!']);
+    const gateRouter = new LlmRouter({
+      lanes: [{ id: 'groq-20b', provider: gateFake, rpm: 50, rpd: 50 }],
+      orders: { ask: ['groq-20b'] }
+    });
+    const gateApp = createApp(cfg, {
+      llmRouter: gateRouter,
+      ask: {
+        askService: new AskService(gateRouter),
+        askLimiter: new InMemorySlidingWindowLimiter(100, 60_000)
+      }
+    });
+    await request(gateApp).post('/api/matches/demo/ask').send({ question: 'economy of Harshil' });
+    await request(gateApp).post('/api/matches/demo/ask').send({ question: 'how many dot balls' });
+    expect(gateFake.calls).toHaveLength(0);
+    await request(gateApp).post('/api/matches/demo/ask').send({ question: 'partnership' });
+    expect(gateFake.calls).toHaveLength(1);
 
     // Ask 60% daily share gate disables LLM phrasing step cleanly
     const phraseFake = new FakeProvider('groq', ['Aarav Patel leads with 10 runs!']);
@@ -381,7 +411,7 @@ describe('ask integration', () => {
     const callsAt60Pct = phraseFake.calls.length;
     const noPhraseRes = await request(shareApp)
       .post('/api/matches/demo/ask')
-      .send({ question: 'Who is the top scorer?' });
+      .send({ question: 'partnership' });
     expect(noPhraseRes.status).toBe(200);
     expect(phraseFake.calls.length).toBe(callsAt60Pct);
 
