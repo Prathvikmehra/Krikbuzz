@@ -93,7 +93,22 @@ const envSchema = z
     SUMMARY_LLM_DAILY_MAX: z.coerce.number().int().min(0).default(40),
     COMMENTARY_WARM_SECONDS: z.coerce.number().int().min(1).default(120),
     COMMENTARY_QUEUE_MAX: z.coerce.number().int().min(1).default(8),
-    COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).default(2)
+    COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).default(2),
+    VAPID_PUBLIC_KEY: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
+    VAPID_PRIVATE_KEY: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
+    VAPID_SUBJECT: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === '' ? undefined : v))
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {

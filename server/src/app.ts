@@ -21,6 +21,7 @@ import { createLlmRouterFromConfig, LlmRouter } from './llm/router';
 import { createMatchesRouter } from './matches/routes';
 import { ModerationService } from './moderation/service';
 import { createPredictionRouter } from './predictions/routes';
+import { createPushRouter, PushRouterDeps } from './push/routes';
 import { createSummaryRouter } from './summary/routes';
 import { WsHubStats } from './ws/hub';
 
@@ -33,6 +34,7 @@ export interface AppDeps extends ChatRouterDeps {
   isLeader?: () => boolean;
   getHubStats?: () => WsHubStats;
   ask?: AskRouterDeps;
+  push?: PushRouterDeps;
 }
 
 export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
@@ -109,6 +111,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
 
   app.use('/api/admin', createAdminBoostRouter(config, boostStore));
   app.use('/api/auth', createAuthRouter(config));
+  app.use('/api/push', createPushRouter(config, { ...deps.push, redisClient: deps.redisClient }));
   app.use('/api/matches', createMatchesRouter(config, { warmTracker, cluster }));
   app.use('/api/matches', createPredictionRouter(config));
   app.use(

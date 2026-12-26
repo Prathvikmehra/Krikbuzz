@@ -17,6 +17,7 @@ import { closeDb, initDb } from './db';
 import { createLlmRouterFromConfig, describeLlmConfig } from './llm/router';
 import { logger } from './logger';
 import { runMigrations } from './migrate';
+import { PushService } from './push/service';
 import { seedDatabase } from './seed';
 import { registerOnBallCommitted } from './sim/advance';
 import { SimulatorController, startSimulatorLoop } from './sim/loop';
@@ -83,10 +84,12 @@ async function main(): Promise<void> {
     cluster
   });
   const summaryService = new SummaryService(llmRouter, warmTracker, cluster);
+  const pushService = new PushService(config);
 
   registerOnBallCommitted((ball, meta) => {
     commentaryService.onBallCommitted(ball);
     summaryService.onBallCommitted(ball, meta);
+    pushService.onWicketBall(ball);
   });
 
   let hub: WsHubController | null = null;
@@ -98,6 +101,7 @@ async function main(): Promise<void> {
     boostStore,
     cluster,
     redisClient: redisCommandClient,
+    push: { pushService },
     isLeader: () => simulator?.isLeader() ?? false,
     getHubStats: () => hub?.getStats() ?? { wsConnections: 0, rooms: {} }
   });

@@ -14,7 +14,8 @@
     "bank:generate": "tsx scripts/generateBank.ts",
     "bank:review": "tsx scripts/reviewBank.ts",
     "bank:audit": "tsx scripts/auditBank.ts",
-    "bank:remove": "tsx scripts/removeBankLine.ts"
+    "bank:remove": "tsx scripts/removeBankLine.ts",
+    "vapid": "tsx scripts/vapid.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
@@ -26,6 +27,7 @@
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.14.1",
     "pino": "^9.6.0",
+    "web-push": "^4.0.0",
     "ws": "^8.23.4",
     "zod": "^3.24.2"
   },
@@ -36,6 +38,7 @@
     "@types/node": "^22.13.10",
     "@types/pg": "^8.11.11",
     "@types/supertest": "^6.0.2",
+    "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.2",
     "supertest": "^7.1.0",
     "tsx": "^4.19.3",
