@@ -193,33 +193,87 @@ describe('commentary & summary integration', () => {
     }
   });
 
-  it('falls back to template on invented stats, cold match, exhausted budget, and queue overload', async () => {
+  it('falls back llm -> bank -> template on invented stats, repetition, cold match, mode, hourly cap, and queue overload', async () => {
     const badGroq = new FakeProvider('groq', [
       'Aarav Patel hits 4 to take score to 199 and reaches fifty!'
     ]);
     const warm = new WarmMatchTracker(120);
 
-    // 1. Cold match -> skips LLM and stores template
+    // 1. Cold match -> skips LLM and uses bank (or template if bankOverride: null)
     const rWarm = new LlmRouter({
       providers: { groq: badGroq },
       rpm: { groq: 50 },
       orders: { commentary: ['groq'] }
     });
-    const svc = new CommentaryService(rWarm, warm, { queueMax: 8, concurrency: 2 });
+    const svc = new CommentaryService(rWarm, warm, { queueMax: 8, concurrency: 2, mode: 'all' });
     const b1 = await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.5);
     const r1 = await svc.generateAndStore(b1);
-    expect(r1.source).toBe('template');
+    expect(r1.source).toBe('bank');
     expect(badGroq.calls).toHaveLength(0);
 
-    // 2. Warm match + invented number -> validator rejects and stores template
+    // 2. Mode switching: 'moments' uses bank for non-moment dot balls and LLM for sixes/wickets
     warm.markHttpRead('demo');
-    const b2 = await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.5);
-    const r2 = await svc.generateAndStore(b2);
-    expect(r2.source).toBe('template');
+    const momentsGroq = new FakeProvider('groq', [
+      'Smoked over deep square leg! Aarav Patel hits six off Meet Pandya.',
+      'Smoked over deep square leg! Repeated opening line by Meet Pandya.',
+      'Aarav Patel hammers Meet Pandya for four through extra cover.'
+    ]);
+    const momentsRouter = new LlmRouter({
+      providers: { groq: momentsGroq },
+      rpm: { groq: 50 },
+      orders: { commentary: ['groq'] },
+      hourlyMax: { commentary: 4 } // 50% threshold = 2 left
+    });
+    const svcMoments = new CommentaryService(momentsRouter, warm, {
+      queueMax: 8,
+      concurrency: 2,
+      mode: 'moments'
+    });
+
+    const dotBall = await insertBallForMatch('demo', makeLegalBall(1, 1, 2, 0));
+    const resDot = await svcMoments.generateAndStore(dotBall);
+    expect(resDot.source).toBe('bank');
+    expect(momentsGroq.calls).toHaveLength(0);
+
+    const sixBall = await insertBallForMatch('demo', makeLegalBall(1, 1, 3, 6));
+    const resSix = await svcMoments.generateAndStore(sixBall);
+    expect(resSix.source).toBe('llm');
+    expect(momentsGroq.calls).toHaveLength(1);
+
+    // Repetition guard rejects same first-3-words opening -> falls back to 'bank'
+    const sixBall2 = await insertBallForMatch('demo', makeLegalBall(1, 1, 4, 6));
+    const resSixRepeat = await svcMoments.generateAndStore(sixBall2);
+    expect(resSixRepeat.source).toBe('bank');
+
+    // Four qualifies when >=50% hourly cap remains (2/4 used -> 50% remaining -> calls LLM)
+    const fourOk = await insertBallForMatch('demo', makeLegalBall(1, 1, 5, 4));
+    const resFour = await svcMoments.generateAndStore(fourOk);
+    expect(resFour.source).toBe('llm');
+
+    // Now 3/4 hourly used (25% left < 50%) -> four skips LLM -> uses 'bank'
+    const fourSkipped = await insertBallForMatch('demo', makeLegalBall(1, 1, 6, 4));
+    const resFourBank = await svcMoments.generateAndStore(fourSkipped);
+    expect(resFourBank.source).toBe('bank');
+
+    // Mode 'bank' never calls LLM even on a six
+    const svcBankOnly = new CommentaryService(momentsRouter, warm, { mode: 'bank' });
+    const sixBankOnly = await insertBallForMatch('demo', makeLegalBall(1, 2, 1, 6));
+    expect((await svcBankOnly.generateAndStore(sixBankOnly)).source).toBe('bank');
+
+    // 3. Invented stats with bankOverride: null -> falls all the way to 'template'
+    const svcNoBank = new CommentaryService(rWarm, warm, {
+      queueMax: 8,
+      concurrency: 2,
+      mode: 'all',
+      bankOverride: null
+    });
+    const bBad = await insertBallForMatch('demo', makeLegalBall(1, 2, 2, 4));
+    const rBad = await svcNoBank.generateAndStore(bBad);
+    expect(rBad.source).toBe('template');
     expect(badGroq.calls).toHaveLength(1);
     expect(rWarm.llmStats().purposes.commentary.validationFailures).toBe(1);
 
-    // 3. Exhausted budget -> stores template without calling provider
+    // 4. Exhausted budget -> skips provider -> bank
     const callsBeforeBudget = badGroq.calls.length;
     const noBudgetRouter = new LlmRouter({
       providers: { groq: badGroq },
@@ -227,13 +281,17 @@ describe('commentary & summary integration', () => {
       orders: { commentary: ['groq'] },
       dailyMax: { commentary: 0 }
     });
-    const svcNoBudget = new CommentaryService(noBudgetRouter, warm, { queueMax: 8, concurrency: 2 });
-    const b3 = await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.5);
-    const r3 = await svcNoBudget.generateAndStore(b3);
-    expect(r3.source).toBe('template');
+    const svcNoBudget = new CommentaryService(noBudgetRouter, warm, {
+      queueMax: 8,
+      concurrency: 2,
+      mode: 'all'
+    });
+    const bBudget = await insertBallForMatch('demo', makeLegalBall(1, 2, 3, 4));
+    const rBudget = await svcNoBudget.generateAndStore(bBudget);
+    expect(rBudget.source).toBe('bank');
     expect(badGroq.calls.length).toBe(callsBeforeBudget);
 
-    // 4. Queue overload (queueMax = 1 while first call is paused)
+    // 5. Queue overload (queueMax = 1 while first call is paused)
     let unblockQueue!: () => void;
     const pausePromise = new Promise<void>((res) => {
       unblockQueue = res;
@@ -241,7 +299,7 @@ describe('commentary & summary integration', () => {
     const holdGroq = new FakeProvider('groq', [
       async () => {
         await pausePromise;
-        return 'Dot ball on 1.4, solid defensive technique by Aarav Patel.';
+        return 'Tight length on 2.4, solid defensive technique by Aarav Patel.';
       }
     ]);
     const holdRouter = new LlmRouter({
@@ -249,14 +307,18 @@ describe('commentary & summary integration', () => {
       rpm: { groq: 50 },
       orders: { commentary: ['groq'] }
     });
-    const svcQ = new CommentaryService(holdRouter, warm, { queueMax: 1, concurrency: 1 });
-    const b4 = await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.5);
-    const b5 = await advanceMatch('demo', cfg.RETAIN_GAMES, () => 0.5);
+    const svcQ = new CommentaryService(holdRouter, warm, {
+      queueMax: 1,
+      concurrency: 1,
+      mode: 'all'
+    });
+    const b4 = await insertBallForMatch('demo', makeLegalBall(1, 2, 4, 0));
+    const b5 = await insertBallForMatch('demo', makeLegalBall(1, 2, 5, 0));
 
     const p4 = svcQ.generateAndStore(b4);
     await new Promise((r) => setTimeout(r, 20));
     const r5 = await svcQ.generateAndStore(b5);
-    expect(r5.source).toBe('template');
+    expect(r5.source).toBe('bank');
     unblockQueue();
     await p4;
 

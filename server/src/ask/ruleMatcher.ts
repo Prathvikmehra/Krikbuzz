@@ -122,11 +122,10 @@ function detectOver(raw: string): number | undefined {
 
 function detectUnknownNamedSubject(raw: string): string | undefined {
   const m =
-    /\b(?:runs|wickets|stats|score|strike\s+rate|economy)\s+(?:did|has|for|of|by)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i.exec(
+    /\b(?:runs|wickets|stats|score|strike\s+rate|economy)\s+(?:did|has|for|of|by)\s+([a-z]+(?:\s+[a-z]+)?)/i.exec(
       raw
     );
   if (m && m[1]) {
-    const candidate = m[1].trim();
     const stop = new Set([
       'the',
       'this',
@@ -141,10 +140,17 @@ function detectUnknownNamedSubject(raw: string): string | undefined {
       'bowler',
       'batter',
       'batsman',
+      'striker',
+      'player',
       'abhi',
       'tak'
     ]);
-    if (!stop.has(candidate.toLowerCase())) {
+    const filtered = m[1]
+      .trim()
+      .split(/\s+/)
+      .filter((w) => !stop.has(w.toLowerCase()));
+    const candidate = filtered.join(' ');
+    if (candidate.length >= 3) {
       return candidate;
     }
   }
