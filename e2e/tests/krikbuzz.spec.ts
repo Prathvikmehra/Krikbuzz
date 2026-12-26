@@ -1,6 +1,6 @@
 /**
- * End-to-end Playwright and axe-core accessibility tests for Krikbuzz Live.
- * Verifies live updates, keyboard tabs, user flows, offline SW cache, overflow, and WCAG a11y.
+ * End-to-end Playwright and axe-core accessibility tests for Krikbuzz Live (UI-1 redesign).
+ * Covers live updates, theme persistence, keyboard tabs & menu, flows, offline SW, layout stability, and screenshots.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,10 +12,17 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCREENSHOT_DIR = path.resolve(HERE, '..', 'screenshots');
 const TABS = ['live', 'scorecard', 'predict', 'leaderboard', 'chat', 'ask'] as const;
 
-async function saveMobileScreenshot(page: Page, projectName: string, fileName: string) {
-  if (projectName !== 'mobile') return;
+async function setThemeAndReload(page: Page, theme: 'dark' | 'light') {
+  await page.evaluate((t) => {
+    window.localStorage.setItem('krik-theme', t);
+  }, theme);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+}
+
+async function saveShot(page: Page, name: string) {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  const target = path.join(SCREENSHOT_DIR, fileName);
+  const target = path.join(SCREENSHOT_DIR, name);
   await page.screenshot({ path: target, fullPage: true });
   console.log(`SCREENSHOT: ${target}`);
 }
@@ -31,9 +38,7 @@ async function assertNoHorizontalOverflow(page: Page, label: string) {
   ).toBeLessThanOrEqual(dims.innerWidth);
 }
 
-async function scanAxe(page: Page, label: string, scheme: 'light' | 'dark') {
-  await page.emulateMedia({ colorScheme: scheme });
-  // Wait one frame for CSS media variables to repaint cleanly.
+async function scanAxe(page: Page, label: string, theme: 'light' | 'dark') {
   await page.waitForTimeout(50);
   const results = await new AxeBuilder({ page }).analyze();
   const severe = results.violations.filter(
@@ -41,7 +46,7 @@ async function scanAxe(page: Page, label: string, scheme: 'light' | 'dark') {
   );
   if (severe.length > 0) {
     console.error(
-      `AXE_VIOLATIONS [${scheme}] ${label}:`,
+      `AXE_VIOLATIONS [${theme}] ${label}:`,
       JSON.stringify(
         severe.map((v) => ({
           id: v.id,
@@ -54,11 +59,13 @@ async function scanAxe(page: Page, label: string, scheme: 'light' | 'dark') {
       )
     );
   }
-  expect(severe, `Axe serious/critical violations on ${label} (${scheme})`).toEqual([]);
+  expect(severe, `Axe serious/critical violations on ${label} (${theme})`).toEqual([]);
 }
 
 test.describe('Krikbuzz Live browser verification', () => {
-  test('1. Home lists demo match with LIVE badge', async ({ page }, testInfo) => {
+  test('1. Home lists demo match with LIVE badge and captures dark/light home screenshots', async ({
+    page
+  }, testInfo) => {
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
@@ -72,14 +79,23 @@ test.describe('Krikbuzz Live browser verification', () => {
     const demoCard = matchesSection.locator('a[href="#/match/demo"]');
     await expect(demoCard).toBeVisible();
     await expect(demoCard).toContainText(/LIVE/i);
+    await expect(demoCard).toContainText(/Open match centre/i);
 
-    await assertNoHorizontalOverflow(page, 'home');
-    await saveMobileScreenshot(page, testInfo.project.name, 'home.png');
+    await assertNoHorizontalOverflow(page, 'home-dark');
+    await saveShot(page, `home-${testInfo.project.name}-dark.png`);
+
+    await setThemeAndReload(page, 'light');
+    await expect(demoCard).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'home-light');
+    await saveShot(page, `home-${testInfo.project.name}-light.png`);
+
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
 
-  test('2. Match page updates live score and feed within 8 seconds', async ({ page }, testInfo) => {
+  test('2. Match page updates live score cleanly with zero score-area shift and captures screenshots', async ({
+    page
+  }, testInfo) => {
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
@@ -89,15 +105,21 @@ test.describe('Krikbuzz Live browser verification', () => {
 
     await page.goto('/#/match/demo');
     const scoreboard = page.locator('[aria-label="Scoreboard"] .score-main');
+    const scoreLine = page.locator('.hero-score-line');
     await expect(scoreboard).toBeVisible();
     const feedRows = page.locator('#panel-live .feed-list > li');
     await expect(feedRows.first()).toBeVisible();
+
+    const bodyText = await page.locator('main').innerText();
+    expect(bodyText).not.toContain('Notifications are blocked');
+
+    const beforeScoreLineBox = await scoreLine.boundingBox();
+    expect(beforeScoreLineBox).not.toBeNull();
 
     const initialScoreText = (await scoreboard.textContent()) ?? '';
     const initialFirstRow = (await feedRows.first().textContent()) ?? '';
     const initialCount = await feedRows.count();
 
-    // Wait up to 8.5s for at least 2 new balls: first ball arrives, then a second distinct ball changes the feed again.
     let changes = 0;
     let lastSeenRow = initialFirstRow;
     let sawScoreChange = false;
@@ -112,30 +134,58 @@ test.describe('Krikbuzz Live browser verification', () => {
             lastSeenRow = currentFirst;
           }
           const currentCount = await feedRows.count();
-          return (changes >= 2 || currentCount >= initialCount + 2) && (sawScoreChange || currentCount > initialCount);
+          return (
+            (changes >= 2 || currentCount >= initialCount + 2) &&
+            (sawScoreChange || currentCount > initialCount)
+          );
         },
         { timeout: 8500, intervals: [300] }
       )
       .toBe(true);
 
-    await saveMobileScreenshot(page, testInfo.project.name, 'live.png');
+    const afterScoreLineBox = await scoreLine.boundingBox();
+    expect(afterScoreLineBox).not.toBeNull();
+    expect(Math.abs(afterScoreLineBox!.height - beforeScoreLineBox!.height)).toBeLessThanOrEqual(1);
+
+    await saveShot(page, `live-${testInfo.project.name}-dark.png`);
+    await setThemeAndReload(page, 'light');
+    await expect(feedRows.first()).toBeVisible();
+    await saveShot(page, `live-${testInfo.project.name}-light.png`);
+
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
 
-  test('3. Tabs support ArrowRight, ArrowLeft, Home, End, and Tab out', async ({ page }) => {
+  test('3. Tabs support keyboard nav, auto-scroll active tab, and show desktop two-column layout', async ({
+    page
+  }, testInfo) => {
     await page.goto('/#/match/demo');
     const firstTab = page.locator('#tab-live');
     await expect(firstTab).toBeVisible();
+
+    if (testInfo.project.name === 'desktop') {
+      const heroBox = await page.locator('[aria-label="Scoreboard"]').boundingBox();
+      const panelBox = await page.locator('#panel-live').boundingBox();
+      expect(heroBox).not.toBeNull();
+      expect(panelBox).not.toBeNull();
+      expect(heroBox!.x + heroBox!.width).toBeLessThan(panelBox!.x);
+    }
+
     await firstTab.focus();
     await expect(firstTab).toBeFocused();
 
-    // ArrowRight moves sequentially through all 6 tabs and wraps at the end.
     for (let i = 1; i < TABS.length; i++) {
       await page.keyboard.press('ArrowRight');
       const tab = page.locator(`#tab-${TABS[i]}`);
       await expect(tab).toBeFocused();
       await expect(tab).toHaveAttribute('aria-selected', 'true');
+    }
+
+    if (testInfo.project.name === 'mobile') {
+      const askBox = await page.locator('#tab-ask').boundingBox();
+      expect(askBox).not.toBeNull();
+      expect(askBox!.x).toBeGreaterThanOrEqual(0);
+      expect(askBox!.x + askBox!.width).toBeLessThanOrEqual(360);
     }
 
     await page.keyboard.press('ArrowLeft');
@@ -158,9 +208,47 @@ test.describe('Krikbuzz Live browser verification', () => {
     expect(focusedInsideTablist).toBe(false);
   });
 
-  test('4. Signed-up user completes Predict, Chat, Ask, and Scorecard flows', async ({
+  test('4. Menu keyboard focus, theme toggle persistence, and mobile mini scorebar work', async ({
     page
   }, testInfo) => {
+    await page.goto('/#/match/demo');
+    await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
+
+    const trigger = page.locator('.ui-menu-trigger');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const popover = page.locator('.menu-popover');
+    await expect(popover).toBeVisible();
+
+    await saveShot(page, `menu-${testInfo.project.name}-dark.png`);
+
+    // Switch theme to Light inside the menu, reload, verify persistence + meta theme-color.
+    await popover.getByRole('radio', { name: 'Light' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F3F6FB');
+
+    await saveShot(page, `menu-${testInfo.project.name}-light.png`);
+
+    // Keyboard Escape closes menu and restores focus to trigger.
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F3F6FB');
+    await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
+
+    if (testInfo.project.name === 'mobile') {
+      await expect(page.locator('.mini-scorebar')).toHaveCount(0);
+      await page.evaluate(() => window.scrollTo(0, 900));
+      const mini = page.locator('.mini-scorebar');
+      await expect(mini).toBeVisible({ timeout: 5000 });
+      await expect(mini).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  test('5. Signed-up user completes Predict, Chat, Ask, and Scorecard flows', async ({ page }) => {
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
@@ -181,15 +269,12 @@ test.describe('Krikbuzz Live browser verification', () => {
     await page.goto('/#/match/demo');
     await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
 
-    // Predict tab: pick first bucket and verify Locked in (wait if between games briefly).
     await page.click('#tab-predict');
     const pickBtn = page.locator('#panel-predict .predict-btn:not(:disabled)').first();
     await expect(pickBtn).toBeVisible({ timeout: 10000 });
     await pickBtn.click();
     await expect(page.locator('#panel-predict')).toContainText('Locked in', { timeout: 8000 });
-    await saveMobileScreenshot(page, testInfo.project.name, 'predict.png');
 
-    // Chat tab: send a clean digit-free message and see it rendered.
     await page.click('#tab-chat');
     const msgText = 'Brilliant timing and clean fielding out there today';
     await page.fill('#chat-input', msgText);
@@ -197,17 +282,13 @@ test.describe('Krikbuzz Live browser verification', () => {
     await expect(page.locator('[role="log"][aria-label="Chat messages"]')).toContainText(msgText, {
       timeout: 8000
     });
-    await saveMobileScreenshot(page, testInfo.project.name, 'chat.png');
 
-    // Ask tab: press a suggestion chip and see a grounded answer.
     await page.click('#tab-ask');
     const chip = page.locator('#panel-ask .ask-chip').first();
     await expect(chip).toBeVisible();
     await chip.click();
     await expect(page.locator('#panel-ask')).toContainText('From match data', { timeout: 8000 });
-    await saveMobileScreenshot(page, testInfo.project.name, 'ask.png');
 
-    // Scorecard tab: worm chart present and Show data table details toggles.
     await page.click('#tab-scorecard');
     const wormCard = page.locator('[aria-label="Run-rate worm chart"]');
     await expect(wormCard).toBeVisible();
@@ -216,7 +297,6 @@ test.describe('Krikbuzz Live browser verification', () => {
     await expect(details).not.toHaveAttribute('open', '');
     await details.locator('summary:has-text("Show data table")').click();
     await expect(details).toHaveAttribute('open', '');
-    await saveMobileScreenshot(page, testInfo.project.name, 'scorecard.png');
     await details.locator('summary:has-text("Show data table")').click();
     await expect(details).not.toHaveAttribute('open', '');
 
@@ -224,14 +304,13 @@ test.describe('Krikbuzz Live browser verification', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('5. Offline scorecard via service worker after initial online reload', async ({
+  test('6. Offline scorecard via service worker after initial online reload', async ({
     page,
     context
   }) => {
     await page.goto('/#/match/demo');
     await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
 
-    // Wait for service worker activation, then reload once online so controller is attached.
     await page.evaluate(async () => {
       if ('serviceWorker' in navigator) {
         await navigator.serviceWorker.ready;
@@ -245,7 +324,6 @@ test.describe('Krikbuzz Live browser verification', () => {
       })
       .toBe(true);
 
-    // Ensure match state is warm in runtime cache before switching offline.
     await page.click('#tab-scorecard');
     await expect(page.locator('#panel-scorecard .card').first()).toBeVisible();
 
@@ -260,34 +338,39 @@ test.describe('Krikbuzz Live browser verification', () => {
     await expect(page.locator('.offline-banner')).toHaveCount(0, { timeout: 8000 });
   });
 
-  test('6. Zero horizontal overflow and zero serious/critical axe issues in light & dark', async ({
-    page
-  }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+  for (const theme of ['dark', 'light'] as const) {
+    test(`7. Zero horizontal overflow and zero serious/critical axe issues in ${theme} mode`, async ({
+      page
+    }) => {
+      const pageErrors: string[] = [];
+      page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await page.goto('/#/login');
-    await expect(page.locator('#login-heading')).toBeVisible();
-    await assertNoHorizontalOverflow(page, 'login');
-    await scanAxe(page, 'login', 'light');
-    await scanAxe(page, 'login', 'dark');
+      await page.goto('/#/');
+      await setThemeAndReload(page, theme);
+      await expect(page.locator('[aria-label="Matches"] a[href="#/match/demo"]')).toBeVisible();
+      await assertNoHorizontalOverflow(page, `home-${theme}`);
+      await scanAxe(page, 'home', theme);
 
-    await page.goto('/#/signup');
-    await expect(page.locator('#signup-heading')).toBeVisible();
-    await assertNoHorizontalOverflow(page, 'signup');
-    await scanAxe(page, 'signup', 'light');
-    await scanAxe(page, 'signup', 'dark');
+      await page.goto('/#/login');
+      await expect(page.locator('#login-heading')).toBeVisible();
+      await assertNoHorizontalOverflow(page, `login-${theme}`);
+      await scanAxe(page, 'login', theme);
 
-    await page.goto('/#/match/demo');
-    await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
-    for (const tabId of TABS) {
-      await page.click(`#tab-${tabId}`);
-      await expect(page.locator(`#panel-${tabId}`)).toBeVisible();
-      await assertNoHorizontalOverflow(page, `tab-${tabId}`);
-      await scanAxe(page, `tab-${tabId}`, 'light');
-      await scanAxe(page, `tab-${tabId}`, 'dark');
-    }
+      await page.goto('/#/signup');
+      await expect(page.locator('#signup-heading')).toBeVisible();
+      await assertNoHorizontalOverflow(page, `signup-${theme}`);
+      await scanAxe(page, 'signup', theme);
 
-    expect(pageErrors).toEqual([]);
-  });
+      await page.goto('/#/match/demo');
+      await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
+      for (const tabId of TABS) {
+        await page.click(`#tab-${tabId}`);
+        await expect(page.locator(`#panel-${tabId}`)).toBeVisible();
+        await assertNoHorizontalOverflow(page, `tab-${tabId}-${theme}`);
+        await scanAxe(page, `tab-${tabId}`, theme);
+      }
+
+      expect(pageErrors).toEqual([]);
+    });
+  }
 });
