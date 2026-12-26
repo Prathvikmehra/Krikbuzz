@@ -272,10 +272,25 @@ test.describe('Krikbuzz Live browser verification', () => {
     await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
 
     await page.click('#tab-predict');
-    const pickBtn = page.locator('#panel-predict .predict-btn:not(:disabled)').first();
+    const predictPanel = page.locator('#panel-predict');
+    const pickBtn = predictPanel.locator('.predict-btn:not(:disabled)').first();
     await expect(pickBtn).toBeVisible({ timeout: 10000 });
     await pickBtn.click();
-    await expect(page.locator('#panel-predict')).toContainText('Locked in', { timeout: 8000 });
+    // If the click raced with the last ball locking that over, retry once on the newly opened over.
+    const lockedImmediately = await predictPanel
+      .getByText('Locked in')
+      .isVisible()
+      .catch(() => false);
+    if (!lockedImmediately) {
+      await page.waitForTimeout(300);
+      if (
+        !(await predictPanel.getByText('Locked in').isVisible().catch(() => false)) &&
+        (await pickBtn.isVisible().catch(() => false))
+      ) {
+        await pickBtn.click();
+      }
+    }
+    await expect(predictPanel).toContainText('Locked in', { timeout: 8000 });
 
     await page.click('#tab-chat');
     const msgText = 'Brilliant timing and clean fielding out there today';
