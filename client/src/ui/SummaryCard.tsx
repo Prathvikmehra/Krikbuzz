@@ -1,29 +1,35 @@
 /**
- * Compact card showing a grounded innings summary headline and its three key highlights.
- * Rendered at the top of the Live feed and at the top of each Scorecard innings section.
+ * Gold-accented innings summary card displaying the headline and three icon-led highlights.
  */
+import { Award, Flame, TrendingUp } from 'lucide-react';
 import { InningsSummaryItem } from '../api';
+import { Badge, Card, Chip, Icon } from './kit';
 
 interface SummaryCardProps {
   summary: InningsSummaryItem;
 }
 
+const HIGHLIGHT_ICONS = [Award, Flame, TrendingUp] as const;
+
 export function SummaryCard({ summary }: SummaryCardProps) {
   return (
-    <article
-      className="card summary-card"
-      aria-label={`Innings ${summary.innings} summary`}
-    >
+    <Card as="article" className="summary-card" aria-label={`Innings ${summary.innings} summary`}>
       <div className="summary-head">
-        <span className="badge badge-accent">Innings {summary.innings} summary</span>
-        {summary.source === 'llm' ? <span className="badge badge-ai">AI</span> : null}
+        <Chip tone="gold">Innings {summary.innings} summary</Chip>
+        {summary.source === 'llm' ? <Badge tone="ai">AI</Badge> : null}
       </div>
       <h3 className="summary-headline">{summary.headline}</h3>
       <ul className="summary-highlights">
-        {summary.highlights.map((item, idx) => (
-          <li key={idx}>{item}</li>
-        ))}
+        {summary.highlights.map((item, idx) => {
+          const RowIcon = HIGHLIGHT_ICONS[idx % HIGHLIGHT_ICONS.length];
+          return (
+            <li key={idx} className="summary-highlight-row">
+              <Icon icon={RowIcon} size={16} />
+              <span>{item}</span>
+            </li>
+          );
+        })}
       </ul>
-    </article>
+    </Card>
   );
 }

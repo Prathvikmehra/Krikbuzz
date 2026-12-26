@@ -1,20 +1,23 @@
 /**
- * Current over delivery strip rendering each delivery as an explicitly labeled text chip.
- * Never relies on colour alone: every chip prints its outcome text (dot, 1, 4, 6, W, wd, nb, lb, b).
+ * Current over delivery strip rendering circular outcome chips and the running over total.
+ * Dot balls display "•" alongside visually hidden text so meaning never depends on shape/colour alone.
  */
+import { totalRuns } from '@domain/ball';
 import { BallDto, MatchState } from '@domain/types';
-import { chipLabel } from '../format';
+import { chipLabel, dtoToBallInput } from '../format';
+import { Card, Chip, ChipTone, VisuallyHidden } from './kit';
 
 interface OverStripProps {
   balls: BallDto[];
   matchState: MatchState;
 }
 
-function chipClass(ball: BallDto): string {
-  if (ball.wicket) return 'chip chip-wicket';
-  if (ball.extraType === null && ball.runsBat === 4) return 'chip chip-four';
-  if (ball.extraType === null && ball.runsBat === 6) return 'chip chip-six';
-  return 'chip';
+function overChipTone(ball: BallDto): ChipTone {
+  if (ball.wicket) return 'wicket';
+  if (ball.extraType !== null) return 'extra';
+  if (ball.runsBat === 4) return 'four';
+  if (ball.runsBat === 6) return 'six';
+  return 'neutral';
 }
 
 export function OverStrip({ balls, matchState }: OverStripProps) {
@@ -24,21 +27,41 @@ export function OverStrip({ balls, matchState }: OverStripProps) {
   const overBalls = balls.filter(
     (b) => b.innings === activeInningsNo && b.over === currentOverNo
   );
+  const overRunsTotal = overBalls.reduce((sum, b) => sum + totalRuns(dtoToBallInput(b)), 0);
 
   return (
-    <section className="card" aria-label={`Over ${currentOverNo}`}>
-      <div className="over-strip">
-        <strong style={{ marginRight: '0.25rem' }}>Over {currentOverNo}:</strong>
-        {overBalls.length === 0 ? (
-          <span className="muted">Ready for first ball</span>
-        ) : (
-          overBalls.map((b) => (
-            <span key={b.seq} className={chipClass(b)}>
-              {chipLabel(b)}
-            </span>
-          ))
-        )}
+    <Card aria-label={`Over ${currentOverNo}`}>
+      <div className="over-strip-row">
+        <div className="over-strip-chips">
+          <span className="label-caps muted" style={{ marginRight: '4px' }}>
+            This over
+          </span>
+          {overBalls.length === 0 ? (
+            <span className="muted">Ready for first ball</span>
+          ) : (
+            overBalls.map((b) => {
+              const label = chipLabel(b);
+              const isDot = label === 'dot';
+              return (
+                <Chip key={b.seq} round tone={overChipTone(b)}>
+                  {isDot ? (
+                    <>
+                      •<VisuallyHidden>dot ball</VisuallyHidden>
+                    </>
+                  ) : (
+                    label
+                  )}
+                </Chip>
+              );
+            })
+          )}
+        </div>
+        {overBalls.length > 0 ? (
+          <span className="over-strip-total tabular">
+            {overRunsTotal} {overRunsTotal === 1 ? 'run' : 'runs'}
+          </span>
+        ) : null}
       </div>
-    </section>
+    </Card>
   );
 }

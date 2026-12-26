@@ -1,8 +1,9 @@
 /**
- * Displays the batters currently at the crease (striker marked) and the active bowler's figures.
- * Reads player lines directly from the shared MatchState computed by the client scoring engine.
+ * Displays active crease batters (marking the striker with a bat glyph and visible "on strike" label)
+ * plus the current bowler's overs-runs-wickets and economy rate in tabular display typography.
  */
 import { BallDto, MatchState } from '@domain/types';
+import { Card } from './kit';
 
 interface CrewCardProps {
   balls: BallDto[];
@@ -15,15 +16,32 @@ function runsRun(ball: BallDto): number {
   return ball.runsBat;
 }
 
+function CricketBatGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M12.5 2L14 3.5L6.5 11L5 9.5L12.5 2Z"
+        fill="var(--brand)"
+      />
+      <path d="M5 11L2.5 13.5" stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function CrewCard({ balls, matchState }: CrewCardProps) {
   const activeInningsNo = matchState.innings2 ? 2 : 1;
   const active = matchState.innings2 ?? matchState.innings1;
   const inningsBalls = balls.filter((b) => b.innings === activeInningsNo);
   const lastBall = inningsBalls.length > 0 ? inningsBalls[inningsBalls.length - 1] : null;
-
   const activeBatters = active.battingCard.filter((b) => !b.out);
 
-  // Determine who holds strike after the last ball unless the innings is complete.
   let strikerName: string | null = null;
   if (lastBall && activeBatters.length > 0) {
     let s = lastBall.batter;
@@ -46,40 +64,55 @@ export function CrewCard({ balls, matchState }: CrewCardProps) {
   }
 
   return (
-    <section className="card" aria-label="Current batters and bowler">
+    <Card aria-label="Current batters and bowler">
       <div className="crew-grid">
         <div>
-          <strong>Batters</strong>
+          <span className="label-caps muted">Batters</span>
           <ul className="crew-list">
-            {activeBatters.map((b) => (
-              <li key={b.name} className="crew-item tabular">
-                <span>
-                  {b.name}
-                  {b.name === strikerName ? ' *' : ''}
-                </span>
-                <span>
-                  <strong>{b.runs}</strong> ({b.ballsFaced}) · SR {b.strikeRate.toFixed(1)}
-                </span>
-              </li>
-            ))}
+            {activeBatters.map((b) => {
+              const onStrike = b.name === strikerName;
+              return (
+                <li key={b.name} className="crew-item tabular">
+                  <span className="crew-player-name">
+                    {b.name}
+                    {onStrike ? (
+                      <>
+                        <CricketBatGlyph />
+                        <span className="crew-strike-tag">on strike</span>
+                      </>
+                    ) : null}
+                  </span>
+                  <span>
+                    <span className="display-num crew-stat-num">{b.runs}</span>
+                    <span className="muted">
+                      ({b.ballsFaced}) · SR {b.strikeRate.toFixed(1)}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
 
         <div>
-          <strong>Bowler</strong>
+          <span className="label-caps muted">Bowler</span>
           {currentBowler ? (
             <ul className="crew-list">
               <li className="crew-item tabular">
-                <span>{currentBowler.name}</span>
+                <span className="crew-player-name">{currentBowler.name}</span>
                 <span>
-                  {currentBowler.overs}-{currentBowler.runs}-{currentBowler.wickets} · Econ{' '}
-                  {currentBowler.economy.toFixed(2)}
+                  <span className="display-num crew-stat-num">
+                    {currentBowler.wickets}/{currentBowler.runs}
+                  </span>
+                  <span className="muted">
+                    ({currentBowler.overs}) · Econ {currentBowler.economy.toFixed(2)}
+                  </span>
                 </span>
               </li>
             </ul>
           ) : null}
         </div>
       </div>
-    </section>
+    </Card>
   );
 }

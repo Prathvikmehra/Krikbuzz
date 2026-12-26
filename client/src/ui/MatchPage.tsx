@@ -1,25 +1,26 @@
 /**
- * Live match centre page displaying scoreboard, over strip, crease crew, and all four match tabs.
- * Coordinates Live, Scorecard, Predict, and Leaderboard panels plus live prediction scoring announcements.
+ * Responsive Live Match Centre orchestrating MatchHero, MiniScorebar, OverStrip, CrewCard,
+ * sticky Tabs, and all six match panels in a single-column phone / two-column desktop grid.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchMyPredictions, PredictionItem } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { UseMatchFeedResult } from '../feed/useMatchFeed';
 import { formatStartTime } from '../format';
 import { AskTab } from './AskTab';
-import { CrewCard } from './CrewCard';
 import { ChatTab } from './ChatTab';
+import { CrewCard } from './CrewCard';
 import { ErrorState } from './ErrorState';
 import { Feed } from './Feed';
+import { Badge, Skeleton } from './kit';
 import { LeaderboardTab } from './LeaderboardTab';
 import { LiveAnnouncer } from './LiveAnnouncer';
+import { MatchHero } from './MatchHero';
+import { MiniScorebar } from './MiniScorebar';
 import { OfflineBanner } from './OfflineBanner';
 import { OverStrip } from './OverStrip';
 import { PredictTab } from './PredictTab';
-import { Scoreboard } from './Scoreboard';
 import { Scorecard } from './Scorecard';
-import { Skeleton } from './Skeleton';
 import { MatchTab, Tabs } from './Tabs';
 
 interface MatchPageProps {
@@ -52,6 +53,8 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
   const [chatAnnouncement, setChatAnnouncement] = useState<{ text: string; key: number } | null>(
     null
   );
+  const [heroVisible, setHeroVisible] = useState(true);
+  const heroRef = useRef<HTMLElement | null>(null);
 
   const handleScoredPrediction = useCallback((pred: PredictionItem) => {
     setScoredPrediction(pred);
@@ -60,6 +63,25 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
   const handleChatAnnouncement = useCallback((text: string) => {
     setChatAnnouncement((prev) => ({ text, key: (prev?.key ?? 0) + 1 }));
   }, []);
+
+  // Observe whether MatchHero is in view so MiniScorebar mounts only when scrolled past it.
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setHeroVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]) {
+          setHeroVisible(entries[0].isIntersecting);
+        }
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [match, matchState]);
 
   // Refresh user predictions on over_scored even when viewing another tab so LiveAnnouncer stays accurate.
   useEffect(() => {
@@ -88,6 +110,8 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
     };
   }, [matchId, token, lastOverScored]);
 
+  const showMiniBar = Boolean(match && matchState && match.status !== 'upcoming' && !heroVisible);
+
   return (
     <div>
       <nav className="nav-bar match-header-bar" aria-label="Breadcrumb">
@@ -115,7 +139,7 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
         <ErrorState message="Could not load match state" onRetry={retry} showHomeLink />
       ) : match.status === 'upcoming' ? (
         <section className="card">
-          <span className="badge">UPCOMING</span>
+          <Badge tone="neutral">UPCOMING</Badge>
           <h1 style={{ marginBottom: '0.35rem' }}>
             {match.teamA} vs {match.teamB}
           </h1>
@@ -130,100 +154,126 @@ export function MatchPage({ matchId, feed }: MatchPageProps) {
             <OfflineBanner savedAt={staleMeta.savedAt} />
           ) : null}
 
-          <Scoreboard
-            title={match.title}
+          <MiniScorebar
+            visible={showMiniBar}
             oversLimit={match.oversLimit}
             battingFirst={battingFirst}
             battingSecond={battingSecond}
             matchState={matchState}
-            gameNo={gameNo}
-            isSimulated={match.isSimulated}
           />
 
-          <OverStrip balls={balls} matchState={matchState} />
-          <CrewCard balls={balls} matchState={matchState} />
-
-          <Tabs activeTab={activeTab} onChange={setActiveTab} />
-
-          <div
-            id="panel-live"
-            role="tabpanel"
-            aria-labelledby="tab-live"
-            hidden={activeTab !== 'live'}
-          >
-            {activeTab === 'live' ? <Feed balls={balls} summaries={summaries} /> : null}
-          </div>
-
-          <div
-            id="panel-scorecard"
-            role="tabpanel"
-            aria-labelledby="tab-scorecard"
-            hidden={activeTab !== 'scorecard'}
-          >
-            {activeTab === 'scorecard' ? (
-              <Scorecard
+          <div className="match-layout">
+            <aside className="match-rail" aria-label="Match scoreboard summary">
+              <MatchHero
+                ref={heroRef}
+                title={match.title}
+                oversLimit={match.oversLimit}
                 battingFirst={battingFirst}
                 battingSecond={battingSecond}
                 matchState={matchState}
                 balls={balls}
-                oversLimit={match.oversLimit}
-                summaries={summaries}
-              />
-            ) : null}
-          </div>
-
-          <div
-            id="panel-predict"
-            role="tabpanel"
-            aria-labelledby="tab-predict"
-            hidden={activeTab !== 'predict'}
-          >
-            {activeTab === 'predict' ? (
-              <PredictTab
-                matchId={match.id}
-                oversLimit={match.oversLimit}
-                balls={balls}
-                matchState={matchState}
-                lastOverScored={lastOverScored}
-                onScoredPrediction={handleScoredPrediction}
-              />
-            ) : null}
-          </div>
-
-          <div
-            id="panel-leaderboard"
-            role="tabpanel"
-            aria-labelledby="tab-leaderboard"
-            hidden={activeTab !== 'leaderboard'}
-          >
-            {activeTab === 'leaderboard' ? (
-              <LeaderboardTab matchId={match.id} liveLeaderboard={liveLeaderboard} />
-            ) : null}
-          </div>
-
-          <div
-            id="panel-chat"
-            role="tabpanel"
-            aria-labelledby="tab-chat"
-            hidden={activeTab !== 'chat'}
-          >
-            {activeTab === 'chat' ? (
-              <ChatTab
-                matchId={match.id}
-                incomingChat={incomingChat}
+                gameNo={gameNo}
+                isSimulated={match.isSimulated}
+                connectionStatus={status}
                 caughtUpCount={caughtUpCount}
-                onChatAnnouncement={handleChatAnnouncement}
               />
-            ) : null}
-          </div>
 
-          <div
-            id="panel-ask"
-            role="tabpanel"
-            aria-labelledby="tab-ask"
-            hidden={activeTab !== 'ask'}
-          >
-            {activeTab === 'ask' ? <AskTab matchId={match.id} /> : null}
+              <OverStrip balls={balls} matchState={matchState} />
+              <CrewCard balls={balls} matchState={matchState} />
+            </aside>
+
+            <div className="match-content-col">
+              <Tabs activeTab={activeTab} onChange={setActiveTab} belowMiniBar={showMiniBar} />
+
+              <div
+                id="panel-live"
+                role="tabpanel"
+                aria-labelledby="tab-live"
+                hidden={activeTab !== 'live'}
+              >
+                {activeTab === 'live' ? (
+                  <Feed
+                    balls={balls}
+                    matchState={matchState}
+                    summaries={summaries}
+                    connectionStatus={status}
+                    caughtUpCount={caughtUpCount}
+                  />
+                ) : null}
+              </div>
+
+              <div
+                id="panel-scorecard"
+                role="tabpanel"
+                aria-labelledby="tab-scorecard"
+                hidden={activeTab !== 'scorecard'}
+              >
+                {activeTab === 'scorecard' ? (
+                  <Scorecard
+                    battingFirst={battingFirst}
+                    battingSecond={battingSecond}
+                    matchState={matchState}
+                    balls={balls}
+                    oversLimit={match.oversLimit}
+                    summaries={summaries}
+                  />
+                ) : null}
+              </div>
+
+              <div
+                id="panel-predict"
+                role="tabpanel"
+                aria-labelledby="tab-predict"
+                hidden={activeTab !== 'predict'}
+              >
+                {activeTab === 'predict' ? (
+                  <PredictTab
+                    matchId={match.id}
+                    oversLimit={match.oversLimit}
+                    balls={balls}
+                    matchState={matchState}
+                    lastOverScored={lastOverScored}
+                    onScoredPrediction={handleScoredPrediction}
+                  />
+                ) : null}
+              </div>
+
+              <div
+                id="panel-leaderboard"
+                role="tabpanel"
+                aria-labelledby="tab-leaderboard"
+                hidden={activeTab !== 'leaderboard'}
+              >
+                {activeTab === 'leaderboard' ? (
+                  <LeaderboardTab matchId={match.id} liveLeaderboard={liveLeaderboard} />
+                ) : null}
+              </div>
+
+              <div
+                id="panel-chat"
+                role="tabpanel"
+                aria-labelledby="tab-chat"
+                hidden={activeTab !== 'chat'}
+              >
+                {activeTab === 'chat' ? (
+                  <ChatTab
+                    matchId={match.id}
+                    incomingChat={incomingChat}
+                    caughtUpCount={caughtUpCount}
+                    onChatAnnouncement={handleChatAnnouncement}
+                  />
+                ) : null}
+              </div>
+
+              <div
+                id="panel-ask"
+                role="tabpanel"
+                aria-labelledby="tab-ask"
+                hidden={activeTab !== 'ask'}
+              >
+                {activeTab === 'ask' ? <AskTab matchId={match.id} /> : null}
+              </div>
+            </div>
           </div>
 
           <LiveAnnouncer

@@ -1,27 +1,52 @@
 /**
- * Accessible tab strip for Live, Scorecard, Predict, and Leaderboard views.
- * Scrolls horizontally on 360px screens and supports Left/Right/Home/End keyboard navigation.
+ * Sticky pill-style segmented tab strip for Live, Scorecard, Predict, Board, Chat, and Ask.
+ * Automatically centers active tabs in horizontally scrolling viewports and preserves ARIA tablist keyboard nav.
  */
-import { KeyboardEvent, useRef } from 'react';
+import {
+  ClipboardList,
+  LucideIcon,
+  MessageSquare,
+  Radio,
+  Sparkles,
+  Target,
+  Trophy
+} from 'lucide-react';
+import { KeyboardEvent, useEffect, useRef } from 'react';
+import { Icon } from './kit';
 
 export type MatchTab = 'live' | 'scorecard' | 'predict' | 'leaderboard' | 'chat' | 'ask';
 
 interface TabsProps {
   activeTab: MatchTab;
   onChange: (tab: MatchTab) => void;
+  belowMiniBar?: boolean;
 }
 
-const TAB_LIST: readonly { id: MatchTab; label: string }[] = [
-  { id: 'live', label: 'Live' },
-  { id: 'scorecard', label: 'Scorecard' },
-  { id: 'predict', label: 'Predict' },
-  { id: 'leaderboard', label: 'Leaderboard' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'ask', label: 'Ask' }
+const TAB_LIST: readonly {
+  id: MatchTab;
+  label: string;
+  ariaLabel?: string;
+  icon: LucideIcon;
+}[] = [
+  { id: 'live', label: 'Live', icon: Radio },
+  { id: 'scorecard', label: 'Scorecard', icon: ClipboardList },
+  { id: 'predict', label: 'Predict', icon: Target },
+  { id: 'leaderboard', label: 'Board', ariaLabel: 'Leaderboard', icon: Trophy },
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'ask', label: 'Ask', icon: Sparkles }
 ];
 
-export function Tabs({ activeTab, onChange }: TabsProps) {
+export function Tabs({ activeTab, onChange, belowMiniBar = false }: TabsProps) {
   const btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    const idx = TAB_LIST.findIndex((t) => t.id === activeTab);
+    if (idx === -1) return;
+    const btn = btnRefs.current[idx];
+    if (btn && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
+    }
+  }, [activeTab]);
 
   const handleKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>): void => {
     let nextIndex: number | null = null;
@@ -38,29 +63,35 @@ export function Tabs({ activeTab, onChange }: TabsProps) {
   };
 
   return (
-    <div className="tablist" role="tablist" aria-label="Match sections">
-      {TAB_LIST.map((tab, idx) => {
-        const selected = tab.id === activeTab;
-        return (
-          <button
-            key={tab.id}
-            ref={(el) => {
-              btnRefs.current[idx] = el;
-            }}
-            id={`tab-${tab.id}`}
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={selected}
-            aria-controls={`panel-${tab.id}`}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(tab.id)}
-            onKeyDown={(e) => handleKeyDown(idx, e)}
-          >
-            {tab.label}
-          </button>
-        );
-      })}
+    <div className={`tablist-shell${belowMiniBar ? ' tablist-shell-with-mini' : ''}`}>
+      <div className="tablist-scroller">
+        <div className="tablist" role="tablist" aria-label="Match sections">
+          {TAB_LIST.map((tab, idx) => {
+            const selected = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  btnRefs.current[idx] = el;
+                }}
+                id={`tab-${tab.id}`}
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-label={tab.ariaLabel}
+                aria-selected={selected}
+                aria-controls={`panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => onChange(tab.id)}
+                onKeyDown={(e) => handleKeyDown(idx, e)}
+              >
+                <Icon icon={tab.icon} size={16} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
