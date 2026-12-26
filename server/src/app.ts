@@ -4,15 +4,17 @@
  */
 import fs from 'fs';
 import path from 'path';
+import Redis from 'ioredis';
 import express, { Express } from 'express';
 import helmet from 'helmet';
 import { AskRouterDeps, createAskRouter } from './ask/routes';
 import { AskService } from './ask/service';
 import { createAuthRouter } from './auth/routes';
 import { ChatRouterDeps, createChatRouter } from './chat/routes';
+import { ClusterFacade, getCluster } from './cluster/cluster';
 import { BoostStore, PgBoostStore } from './commentary/boostRepo';
 import { createAdminBoostRouter } from './commentary/boostRoutes';
-import { WarmMatchTracker } from './commentary/warm';
+import { WarmMatchTracker, WarmTracker } from './commentary/warm';
 import { AppConfig } from './config';
 import { AppError, errorMiddleware } from './http/errors';
 import { createLlmRouterFromConfig, LlmRouter } from './llm/router';
@@ -20,11 +22,16 @@ import { createMatchesRouter } from './matches/routes';
 import { ModerationService } from './moderation/service';
 import { createPredictionRouter } from './predictions/routes';
 import { createSummaryRouter } from './summary/routes';
+import { WsHubStats } from './ws/hub';
 
 export interface AppDeps extends ChatRouterDeps {
   llmRouter?: LlmRouter;
-  warmTracker?: WarmMatchTracker;
+  warmTracker?: WarmTracker;
   boostStore?: BoostStore;
+  cluster?: ClusterFacade;
+  redisClient?: Redis;
+  isLeader?: () => boolean;
+  getHubStats?: () => WsHubStats;
   ask?: AskRouterDeps;
 }
 
@@ -33,9 +40,15 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
   const llmRouter = deps.llmRouter ?? createLlmRouterFromConfig(config);
   const warmTracker = deps.warmTracker ?? new WarmMatchTracker(config.COMMENTARY_WARM_SECONDS);
   const boostStore = deps.boostStore ?? new PgBoostStore();
+  const cluster = deps.cluster ?? getCluster();
+  const instanceId = deps.cluster?.instanceId ?? config.INSTANCE_ID;
 
   // Render and reverse proxies set X-Forwarded-For; trust the first hop for accurate req.ip.
   app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Instance-Id', instanceId);
+    next();
+  });
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -72,22 +85,34 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
     } catch {
       // Fall back cleanly if called without DB initialized.
     }
+
+    const transportStatus = cluster.status();
+    const redisState = transportStatus === 'local' ? 'disabled' : transportStatus;
+    const hubStats = deps.getHubStats?.() ?? { wsConnections: 0, rooms: {} };
+
     res.json({
       status: 'ok',
+      instanceId,
+      instanceCount: config.INSTANCE_COUNT,
+      uptimeSeconds: Math.floor(process.uptime()),
+      redis: redisState,
+      leader: deps.isLeader?.() ?? false,
+      wsConnections: hubStats.wsConnections,
+      rooms: hubStats.rooms,
       llm: llmRouter.getPublicStatus(),
       boost
     });
   });
 
   app.use('/api/admin', createAdminBoostRouter(config, boostStore));
-
   app.use('/api/auth', createAuthRouter(config));
-  app.use('/api/matches', createMatchesRouter(config, { warmTracker }));
+  app.use('/api/matches', createMatchesRouter(config, { warmTracker, cluster }));
   app.use('/api/matches', createPredictionRouter(config));
   app.use(
     '/api/matches',
     createChatRouter(config, {
       ...deps,
+      cluster,
       moderation: deps.moderation ?? new ModerationService(llmRouter)
     })
   );
@@ -95,6 +120,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
     '/api/matches',
     createAskRouter(config, {
       warmTracker,
+      redisClient: deps.redisClient,
       askService: deps.ask?.askService ?? new AskService(llmRouter),
       askLimiter: deps.ask?.askLimiter
     })
