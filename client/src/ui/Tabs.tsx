@@ -12,7 +12,7 @@ import {
   Trophy
 } from 'lucide-react';
 import { KeyboardEvent, useEffect, useRef } from 'react';
-import { Icon } from './kit';
+import { Icon, VisuallyHidden } from './kit';
 
 export type MatchTab = 'live' | 'scorecard' | 'predict' | 'leaderboard' | 'chat' | 'ask';
 
@@ -25,13 +25,13 @@ interface TabsProps {
 const TAB_LIST: readonly {
   id: MatchTab;
   label: string;
-  ariaLabel?: string;
+  srSuffix?: string;
   icon: LucideIcon;
 }[] = [
   { id: 'live', label: 'Live', icon: Radio },
   { id: 'scorecard', label: 'Scorecard', icon: ClipboardList },
   { id: 'predict', label: 'Predict', icon: Target },
-  { id: 'leaderboard', label: 'Board', ariaLabel: 'Leaderboard (Board)', icon: Trophy },
+  { id: 'leaderboard', label: 'Board', srSuffix: ' leaderboard', icon: Trophy },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'ask', label: 'Ask', icon: Sparkles }
 ];
@@ -78,7 +78,6 @@ export function Tabs({ activeTab, onChange, belowMiniBar = false }: TabsProps) {
                 type="button"
                 role="tab"
                 className="tab-btn"
-                aria-label={tab.ariaLabel}
                 aria-selected={selected}
                 aria-controls={`panel-${tab.id}`}
                 tabIndex={selected ? 0 : -1}
@@ -86,7 +85,10 @@ export function Tabs({ activeTab, onChange, belowMiniBar = false }: TabsProps) {
                 onKeyDown={(e) => handleKeyDown(idx, e)}
               >
                 <Icon icon={tab.icon} size={16} />
-                <span>{tab.label}</span>
+                <span>
+                  {tab.label}
+                  {tab.srSuffix ? <VisuallyHidden>{tab.srSuffix}</VisuallyHidden> : null}
+                </span>
               </button>
             );
           })}
