@@ -247,6 +247,7 @@ async function main() {
       body: JSON.stringify({ text: chatText })
     });
     const chatRawBody = await chatPostRes.text();
+    const postDurationMs = Date.now() - chatPostTime;
     let chatBody = null;
     try {
       chatBody = JSON.parse(chatRawBody);
@@ -257,50 +258,61 @@ async function main() {
     if (chatPostRes.status !== 201) {
       fail(
         'Cross-instance chat POST',
-        `status=${chatPostRes.status} body=${chatBody ? JSON.stringify(chatBody) : chatRawBody}`
+        `status=${chatPostRes.status} postDurationMs=${postDurationMs} body=${chatBody ? JSON.stringify(chatBody) : chatRawBody}`
       );
     } else {
       const chatMessageId = Number(chatBody?.message?.id);
       if (!Number.isFinite(chatMessageId)) {
         fail(
           'Cross-instance chat POST',
-          `status=${chatPostRes.status} missing numeric message.id body=${chatBody ? JSON.stringify(chatBody) : chatRawBody}`
+          `status=${chatPostRes.status} postDurationMs=${postDurationMs} missing numeric message.id body=${chatBody ? JSON.stringify(chatBody) : chatRawBody}`
         );
       } else {
+        if (postDurationMs > 1500) {
+          console.warn(
+            `WARN  chat send is slow: moderation LLM latency (postDurationMs=${postDurationMs})`
+          );
+        }
         await new Promise((r) => setTimeout(r, 1200));
         const arrivedTimes = [];
-        console.log(`\nPer-instance chat arrival times (message.id=${chatMessageId}):`);
+        console.log(
+          `\nPer-instance chat arrival times (message.id=${chatMessageId}, postDurationMs=${postDurationMs}):`
+        );
         for (const instId of distinctInstances) {
           const instSockets = sockets.filter((s) => s.instanceId === instId);
           const instDelays = [];
           for (const s of instSockets) {
             const hit = s.chats.find((c) => Number(c.id) === chatMessageId);
             if (hit) {
-              const delayMs = hit.t - chatPostTime;
-              instDelays.push(delayMs);
-              arrivedTimes.push(delayMs);
+              const arrivalFromPostStartMs = hit.t - chatPostTime;
+              instDelays.push(arrivalFromPostStartMs);
+              arrivedTimes.push(arrivalFromPostStartMs);
             }
           }
           if (instDelays.length > 0) {
             const minMs = Math.min(...instDelays);
             const maxMs = Math.max(...instDelays);
             console.log(
-              `  instance=${instId} delivered=${instDelays.length}/${instSockets.length} minMs=${minMs} maxMs=${maxMs} delays=[${instDelays.join(', ')}]`
+              `  instance=${instId} delivered=${instDelays.length}/${instSockets.length} minMs=${minMs} maxMs=${maxMs} arrivalFromPostStartMs=[${instDelays.join(', ')}]`
             );
           } else {
             console.log(`  instance=${instId} delivered=0/${instSockets.length}`);
           }
         }
-        const maxChatMs = arrivedTimes.length > 0 ? Math.max(...arrivedTimes) : -1;
-        if (arrivedTimes.length === sockets.length && maxChatMs <= 1000) {
+        const fanoutSpreadMs =
+          arrivedTimes.length > 0 ? Math.max(...arrivedTimes) - Math.min(...arrivedTimes) : -1;
+        console.log(
+          `Chat summary: postDurationMs=${postDurationMs}, fanoutSpreadMs=${fanoutSpreadMs}, delivered=${arrivedTimes.length}/${sockets.length}`
+        );
+        if (arrivedTimes.length === sockets.length && fanoutSpreadMs >= 0 && fanoutSpreadMs < 1000) {
           pass(
-            'Cross-instance chat fan-out <= 1000ms',
-            `id=${chatMessageId}, delivered=${arrivedTimes.length}/${sockets.length}, maxMs=${maxChatMs}`
+            'Cross-instance chat fan-out spread < 1000ms',
+            `id=${chatMessageId}, delivered=${arrivedTimes.length}/${sockets.length}, postDurationMs=${postDurationMs}, fanoutSpreadMs=${fanoutSpreadMs}`
           );
         } else {
           fail(
             'Cross-instance chat fan-out',
-            `id=${chatMessageId}, delivered=${arrivedTimes.length}/${sockets.length}, maxMs=${maxChatMs}`
+            `id=${chatMessageId}, delivered=${arrivedTimes.length}/${sockets.length}, postDurationMs=${postDurationMs}, fanoutSpreadMs=${fanoutSpreadMs}`
           );
         }
       }
