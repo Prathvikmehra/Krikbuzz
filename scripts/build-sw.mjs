@@ -46,7 +46,7 @@ function main() {
   }
 
   const buildId = resolveBuildId();
-  const precacheSet = new Set(['/', '/index.html', '/manifest.webmanifest']);
+  const precacheSet = new Set(['/', '/index.html', '/manifest.webmanifest', '/theme-init.js']);
   for (const icon of collectFiles(path.join(publicDir, 'icons'), '/icons')) {
     precacheSet.add(icon);
   }

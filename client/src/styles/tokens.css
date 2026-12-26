@@ -1,0 +1,197 @@
+/*
+ * Design tokens for Krikbuzz Live ("Night match" dark default and crisp daylight theme).
+ * Controls surface hierarchy, WCAG-AA semantic inks, typography scale, spacing, radii, and elevation.
+ */
+:root {
+  --font-display: 'Barlow Condensed', 'Barlow Condensed Fallback', 'Arial Narrow', sans-serif;
+  --font-sans: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+
+  /* 4px spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radius scale */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+
+  /* Z-index scale */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-mini: 30;
+  --z-header: 40;
+  --z-menu: 60;
+  --z-toast: 80;
+  --z-skip: 100;
+
+  /* Layout & chrome dimensions */
+  --header-height: 56px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --content-max: 1120px;
+  --touch-min: 44px;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-med: 220ms;
+  --dur-flash: 600ms;
+  --dur-burst: 2200ms;
+}
+
+:root,
+:root[data-theme='dark'] {
+  --bg: #070D1A;
+  --surface: #0F1830;
+  --card: #121C36;
+  --card-2: #17233F;
+  --line: #243153;
+  --line-strong: #586FA6;
+  --header-glass: rgba(15, 24, 48, 0.86);
+
+  --text: #EAF0FF;
+  --text-dim: #A7B3D1;
+
+  --brand: #2EE59D;
+  --on-brand: #04210F;
+  --live: #FF4D6D;
+  --on-live: #080E1B;
+  --wicket: #FF4D6D;
+  --gold: #FFC83D;
+  --four: #5AA9FF;
+  --six: #B58CFF;
+  --extra: #FFB020;
+
+  /* Semantic chip surfaces & foregrounds */
+  --chip-neutral-bg: #1B2848;
+  --chip-neutral-text: #EAF0FF;
+  --chip-brand-bg: #0C332C;
+  --chip-brand-text: #56F0B3;
+  --chip-live-bg: #FF4D6D;
+  --chip-live-text: #080E1B;
+  --chip-wicket-bg: #3D1426;
+  --chip-wicket-text: #FF8BA0;
+  --chip-four-bg: #132A4F;
+  --chip-four-text: #8CC4FF;
+  --chip-six-bg: #271E4A;
+  --chip-six-text: #CDB0FF;
+  --chip-extra-bg: #36250B;
+  --chip-extra-text: #FFC559;
+  --chip-gold-bg: #33270B;
+  --chip-gold-text: #FFD35E;
+
+  /* Tint surfaces */
+  --row-wicket-bg: #251324;
+  --row-four-bg: #11213D;
+  --row-six-bg: #1F193B;
+  --row-extra-bg: #251E14;
+
+  /* Elevation (glow-free dark) */
+  --shadow-card: none;
+  --shadow-menu: 0 12px 32px rgba(2, 6, 16, 0.6);
+
+  /* Focus ring */
+  --focus-ring: #2EE59D;
+
+  /* Compatibility aliases for existing tabs pending UI-2 */
+  --surface-alt: var(--card-2);
+  --muted: var(--text-dim);
+  --border: var(--line);
+  --accent: var(--brand);
+  --accent-text: var(--on-brand);
+  --live-bg: var(--chip-live-bg);
+  --live-text: var(--chip-live-text);
+  --warn-bg: #F5B841;
+  --warn-text: #1B1202;
+  --four-bg: var(--four);
+  --four-text: #071326;
+  --six-bg: var(--six);
+  --six-text: #0D071A;
+  --wicket-bg: var(--live);
+  --wicket-text: #080E1B;
+  --wicket-row: var(--row-wicket-bg);
+  --focus: var(--focus-ring);
+}
+
+:root[data-theme='light'] {
+  --bg: #F3F6FB;
+  --surface: #FFFFFF;
+  --card: #FFFFFF;
+  --card-2: #EEF2F9;
+  --line: #D5DDEC;
+  --line-strong: #6D7A96;
+  --header-glass: rgba(255, 255, 255, 0.88);
+
+  --text: #0B1220;
+  --text-dim: #475069;
+
+  --brand: #0A7A4E;
+  --on-brand: #FFFFFF;
+  --live: #C81E4A;
+  --on-live: #FFFFFF;
+  --wicket: #C81E4A;
+  --gold: #8A5A00;
+  --four: #1D5FD1;
+  --six: #6D3FD1;
+  --extra: #8A4B00;
+
+  /* Semantic chip surfaces & foregrounds */
+  --chip-neutral-bg: #E5ECF6;
+  --chip-neutral-text: #0B1220;
+  --chip-brand-bg: #D9F2E5;
+  --chip-brand-text: #065B3A;
+  --chip-live-bg: #C81E4A;
+  --chip-live-text: #FFFFFF;
+  --chip-wicket-bg: #FCE3E9;
+  --chip-wicket-text: #9E1438;
+  --chip-four-bg: #E1EDFF;
+  --chip-four-text: #1549A8;
+  --chip-six-bg: #EDE6FF;
+  --chip-six-text: #552CAE;
+  --chip-extra-bg: #FDF0DA;
+  --chip-extra-text: #7A4200;
+  --chip-gold-bg: #FCF0D6;
+  --chip-gold-text: #754C00;
+
+  /* Tint surfaces */
+  --row-wicket-bg: #FFF1F4;
+  --row-four-bg: #F1F6FF;
+  --row-six-bg: #F6F2FF;
+  --row-extra-bg: #FFF8EC;
+
+  /* Elevation (soft shadows in light) */
+  --shadow-card: 0 2px 10px rgba(11, 18, 32, 0.05), 0 1px 2px rgba(11, 18, 32, 0.04);
+  --shadow-menu: 0 12px 28px rgba(11, 18, 32, 0.14), 0 2px 6px rgba(11, 18, 32, 0.06);
+
+  /* Focus ring */
+  --focus-ring: #0A7A4E;
+
+  /* Compatibility aliases for existing tabs pending UI-2 */
+  --surface-alt: var(--card-2);
+  --muted: var(--text-dim);
+  --border: var(--line);
+  --accent: var(--brand);
+  --accent-text: var(--on-brand);
+  --live-bg: var(--chip-live-bg);
+  --live-text: var(--chip-live-text);
+  --warn-bg: #B45309;
+  --warn-text: #FFFFFF;
+  --four-bg: var(--four);
+  --four-text: #FFFFFF;
+  --six-bg: var(--six);
+  --six-text: #FFFFFF;
+  --wicket-bg: var(--live);
+  --wicket-text: #FFFFFF;
+  --wicket-row: var(--row-wicket-bg);
+  --focus: var(--focus-ring);
+}

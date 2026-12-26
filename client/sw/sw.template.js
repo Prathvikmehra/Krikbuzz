@@ -125,9 +125,10 @@ self.addEventListener('fetch', (event) => {
   }
 
   const strategy = strategyFor(req.url, req.mode);
+  const reqPath = new URL(req.url).pathname;
   if (strategy === 'navigate-app-shell') {
     event.respondWith(handleNavigate(req));
-  } else if (strategy === 'cache-first') {
+  } else if (strategy === 'cache-first' || PRECACHE_ASSETS.includes(reqPath)) {
     event.respondWith(handleCacheFirst(req));
   } else if (strategy === 'api-network-first') {
     event.respondWith(handleApiNetworkFirst(req));
