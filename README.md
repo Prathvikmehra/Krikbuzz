@@ -1,17 +1,17 @@
-# Krikbuzz Live
+<img width="1072" height="366" alt="image" src="https://github.com/user-attachments/assets/1fe35fe3-a5f3-48e5-af6a-688417d3f44e" /># Krikbuzz Live
 
 Real-time cricket match centre built on Express 5, TypeScript, PostgreSQL, Redis pub/sub, native WebSockets, and React. Every simulated ball is scored atomically inside PostgreSQL and fanned out across clustered instances with gap-free reconnect replay while sharing the exact `@domain` scoring rules with the browser PWA. Grounded AI moderation, ball commentary, Ask-the-match Q&A, innings summaries, over predictions, fan chat, voice Ask, wicket Web Push alerts, and an admin console (`#/admin`) run cleanly inside tight free-tier LLM quotas.
 
-Live site: `<<LIVE_URL>>`
+Live site: https://krikbuzz-live-33ii.onrender.com
 
 ---
 
 ## Judge Quick Start
 
-Verify every contract endpoint against a live or local instance (`BASE="<<LIVE_URL>>"`, e.g. `http://localhost:3000`):
+Verify every contract endpoint against a live or local instance (`BASE=https://krikbuzz-live-33ii.onrender.com`, e.g. `http://localhost:3000`):
 
 ```bash
-BASE="<<LIVE_URL>>"
+BASE=https://krikbuzz-live-33ii.onrender.com
 
 # 1. Health, build commit, cluster status, and LLM lane quotas
 curl -s "$BASE/api/health"
@@ -80,7 +80,7 @@ ws.onmessage = (e) => {
 
 ## Test Logins
 
-- **Judge admin account**: `<<JUDGE_ADMIN_EMAIL>>` / `<<JUDGE_ADMIN_PASSWORD>>` (synced automatically on every boot from `JUDGE_ADMIN_EMAIL` / `JUDGE_ADMIN_PASSWORD` alongside primary `ADMIN_EMAIL` / `ADMIN_PASSWORD`, repairing password hash or role in PostgreSQL if drifted).
+- **Judge admin account**: `judge@krikbuzz.dev` / `thunderbolt123` (synced automatically on every boot from `judge@krikbuzz.dev` / `thunderbolt123` alongside primary `admin@gmail.com` / `admin@123!#$`, repairing password hash or role in PostgreSQL if drifted).
 - **Admin scope**: Admins can trigger simulator actions (`tick`, `start`, `stop`, `reset`), enable or cancel temporary demo commentary boost (`1–20` min), and inspect the operations dashboard (`GET /api/admin/*`). Admins **cannot** alter past committed deliveries, leaderboard points, or user-submitted chat messages.
 - **Fan self-registration**: Anyone can register a fan account at `/#/signup` (forced server-side to `role = 'fan'`, `409` on duplicate email) to predict overs, send moderated chat, and climb match leaderboards.
 - **Admin console UI**: Available at **`/#/admin`** (menu link visible only to admins; access and all actions are strictly enforced on the server via JWT verification + PostgreSQL role lookup).
@@ -154,8 +154,8 @@ npm run e2e
 
 # WebSocket fan-out benchmark & two-instance live cluster check
 npm run loadtest -- --check-latency
-BASE_URL=<<LIVE_URL>> CLIENTS=60 DURATION=60 node scripts/cluster-check.mjs
-BASE_URL=<<LIVE_URL>> ADMIN_EMAIL=<<JUDGE_ADMIN_EMAIL>> ADMIN_PASSWORD=<<JUDGE_ADMIN_PASSWORD>> node scripts/smoke.mjs
+BASE_URL=https://krikbuzz-live-33ii.onrender.com CLIENTS=60 DURATION=60 node scripts/cluster-check.mjs
+BASE_URL=https://krikbuzz-live-33ii.onrender.com ADMIN_EMAIL=<<JUDGE_ADMIN_EMAIL>> ADMIN_PASSWORD=<<JUDGE_ADMIN_PASSWORD>> node scripts/smoke.mjs
 
 # Database inspection, cleanup, VAPID generation, and secret audit
 npm run db:stats
@@ -174,7 +174,7 @@ Request `GET /api/status` and inspect `build`:
 ### Before Submission Checklist
 1. `npm run db:stats` then `npm run db:clean -- --confirm --confirm-host=<exact-db-host>` (purges synthetic test chat, predictions, push subs, moderation logs, and fans while preserving admins, matches, balls, and `llm_usage`).
 2. `npm run secret-scan` (verifies tracked files and full git history contain zero API keys or DB secrets).
-3. `npm test` and `BASE_URL=<<LIVE_URL>> ADMIN_EMAIL=<<JUDGE_ADMIN_EMAIL>> ADMIN_PASSWORD=<<JUDGE_ADMIN_PASSWORD>> node scripts/smoke.mjs`.
+3. `npm test` and `BASE_URL=<<LIVE_URL>> ADMIN_EMAIL=judge@krikbuzz.dev ADMIN_PASSWORD=thunderbolt123 node scripts/smoke.mjs`.
 
 ---
 
