@@ -5,6 +5,7 @@
 import { useEffect } from 'react';
 import { AuthProvider } from './auth/AuthContext';
 import { useMatchFeed } from './feed/useMatchFeed';
+import { FxProvider } from './fx/FxContext';
 import { useHashRoute } from './router';
 import { ThemeProvider } from './theme/ThemeContext';
 import { Header } from './ui/Header';
@@ -69,9 +70,11 @@ function AppRoutes() {
 export function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <AppRoutes />
-      </AuthProvider>
+      <FxProvider>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </FxProvider>
     </ThemeProvider>
   );
 }

@@ -2,8 +2,9 @@
  * Sticky 56px blurred app bar with brand mark, connection pill, and settings/account popover menu.
  * Houses Theme selector, Wicket alerts control, PWA install prompts, auth links, and status banners.
  */
-import { ChevronDown, Download, LogOut, User } from 'lucide-react';
+import { ChevronDown, Download, LogOut, Sparkles, User } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
+import { useFx } from '../fx/FxContext';
 import { ConnectionStatus } from '../net/socket';
 import { usePwaInstall } from '../pwa/install';
 import { useServiceWorkerUpdate } from '../pwa/register';
@@ -27,6 +28,7 @@ const THEME_OPTIONS: readonly SegmentedOption<ThemePreference>[] = [
 export function Header({ connectionStatus, matchId }: HeaderProps) {
   const { user, logout } = useAuth();
   const { preference, setPreference } = useTheme();
+  const { fxEnabled, setFxEnabled } = useFx();
   const { updateAvailable, updating, applyUpdate } = useServiceWorkerUpdate();
   const { canInstall, promptInstall, showIosHint, dismissIosHint } = usePwaInstall();
 
@@ -105,6 +107,28 @@ export function Header({ connectionStatus, matchId }: HeaderProps) {
                     options={THEME_OPTIONS}
                     onChange={setPreference}
                   />
+                </div>
+
+                <div className="menu-section">
+                  <div className="fx-switch-row">
+                    <span
+                      id="celebrations-label"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}
+                    >
+                      <Icon icon={Sparkles} size={16} />
+                      <span>Celebrations</span>
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-labelledby="celebrations-label"
+                      aria-checked={fxEnabled}
+                      className="fx-switch-btn"
+                      onClick={() => setFxEnabled(!fxEnabled)}
+                    >
+                      <span>{fxEnabled ? 'On' : 'Off'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <WicketAlertsControl matchId={matchId ?? 'demo'} />

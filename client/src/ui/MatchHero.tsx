@@ -5,7 +5,11 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { BallDto, MatchState } from '@domain/types';
 import { momentFor } from '../feed/moment';
+import { CelebrationsEngine } from '../fx/engine';
+import { useFx } from '../fx/FxContext';
+import { detectHardwareConcurrency, triggerMomentHaptics } from '../fx/fxPreference';
 import { MomentController, MomentState } from '../fx/momentController';
+import { planMoment } from '../fx/planner';
 import { chipLabel, describeBall } from '../format';
 import { ConnectionStatus } from '../net/socket';
 import { Badge, Chip, ChipTone, Monogram, VisuallyHidden } from './kit';
@@ -59,6 +63,10 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
   const battingTeam = isSecondInnings ? battingSecond : battingFirst;
   const latestBall = balls.length > 0 ? balls[balls.length - 1] : null;
 
+  const { canPlayEffects } = useFx();
+  const canPlayRef = useRef(canPlayEffects);
+  canPlayRef.current = canPlayEffects;
+
   const controllerRef = useRef<MomentController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new MomentController({
@@ -66,6 +74,15 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
         typeof document !== 'undefined' && document.visibilityState === 'hidden'
     });
   }
+
+  const heroSectionRef = useRef<HTMLElement | null>(null);
+  const engineRef = useRef<CelebrationsEngine | null>(null);
+
+  const setMergedRef = (el: HTMLElement | null) => {
+    heroSectionRef.current = el;
+    if (typeof ref === 'function') ref(el);
+    else if (ref) ref.current = el;
+  };
 
   const [momentState, setMomentState] = useState<MomentState>(() =>
     controllerRef.current!.getState()
@@ -78,12 +95,30 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
   const flashTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (!canPlayEffects || typeof document === 'undefined') {
+      engineRef.current?.destroy();
+      engineRef.current = null;
+      return;
+    }
+    const engine = new CelebrationsEngine();
+    engine.attach(document.body);
+    engineRef.current = engine;
+    return () => {
+      engine.destroy();
+      if (engineRef.current === engine) {
+        engineRef.current = null;
+      }
+    };
+  }, [canPlayEffects]);
+
+  useEffect(() => {
     const ctrl = controllerRef.current!;
     const unsub = ctrl.subscribe(setMomentState);
 
     const onVisibility = (): void => {
       if (document.visibilityState === 'hidden') {
         ctrl.dismiss();
+        engineRef.current?.clear();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -134,7 +169,21 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
       lastLiveSeqRef.current = latestBall.seq;
       const moment = momentFor(latestBall);
       if (moment) {
-        controllerRef.current?.trigger(moment);
+        const shown = controllerRef.current?.trigger(moment);
+        if (shown && canPlayRef.current && engineRef.current) {
+          const rect = heroSectionRef.current?.getBoundingClientRect();
+          const heroCenter = rect
+            ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+            : { x: window.innerWidth / 2, y: 180 };
+          const plan = planMoment(
+            moment,
+            { width: window.innerWidth, height: window.innerHeight, heroCenter },
+            Math.random,
+            { hardwareConcurrency: detectHardwareConcurrency() }
+          );
+          engineRef.current.play(plan);
+          triggerMomentHaptics(moment, true);
+        }
       }
     }
   }, [latestBall, active.runs, active.wickets, connectionStatus, caughtUpCount]);
@@ -159,7 +208,7 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
   const latestChip = latestBall ? deliveryDisplay(latestBall) : null;
 
   return (
-    <section ref={ref} className="card hero-card" aria-label="Scoreboard">
+    <section ref={setMergedRef} className="card hero-card" aria-label="Scoreboard">
       <div className="hero-row-top">
         <span className="label-caps muted">
           {title}

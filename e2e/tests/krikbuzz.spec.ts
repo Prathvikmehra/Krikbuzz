@@ -22,10 +22,21 @@ async function setThemeAndReload(page: Page, theme: 'dark' | 'light') {
 
 async function saveShot(page: Page, name: string) {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(40);
+  await page.evaluate(async () => {
+    window.scrollTo(0, 0);
+    await document.fonts.ready;
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+  });
+  await page.waitForTimeout(120);
   const target = path.join(SCREENSHOT_DIR, name);
-  await page.screenshot({ path: target, fullPage: true });
+  try {
+    await page.screenshot({ path: target, fullPage: true });
+  } catch {
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: target, fullPage: false });
+  }
   console.log(`SCREENSHOT: ${target}`);
 }
 
