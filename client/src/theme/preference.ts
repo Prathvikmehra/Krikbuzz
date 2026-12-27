@@ -1,6 +1,6 @@
 /**
- * Pure theme preference resolution and localStorage persistence ('krik-theme', default 'dark').
- * Keeps theme math testable in Node without requiring browser DOM APIs.
+ * Pure theme preference resolution and localStorage persistence ('krik-theme', default 'light').
+ * Keeps Scorebook theme defaults testable in Node without requiring browser DOM APIs.
  */
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
@@ -8,8 +8,8 @@ export type ResolvedTheme = 'light' | 'dark';
 export const THEME_STORAGE_KEY = 'krik-theme';
 
 export const THEME_COLOR_HEX: Record<ResolvedTheme, string> = {
-  dark: '#070D1A',
-  light: '#F3F6FB'
+  light: '#F4EEE1',
+  dark: '#14110E'
 };
 
 export function isThemePreference(value: unknown): value is ThemePreference {
@@ -17,12 +17,12 @@ export function isThemePreference(value: unknown): value is ThemePreference {
 }
 
 export function readStoredThemePreference(storage: Pick<Storage, 'getItem'> | null | undefined): ThemePreference {
-  if (!storage) return 'dark';
+  if (!storage) return 'light';
   try {
     const raw = storage.getItem(THEME_STORAGE_KEY);
-    return isThemePreference(raw) ? raw : 'dark';
+    return isThemePreference(raw) ? raw : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 

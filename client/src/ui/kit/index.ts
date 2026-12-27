@@ -10,9 +10,10 @@ export { Icon } from './Icon';
 export { Menu } from './Menu';
 export { Monogram } from './Monogram';
 export {
-  hashTeamHue,
-  monogramColorsForHue,
+  hashSwatchIndex,
+  MONOGRAM_SWATCHES,
   monogramColorsForName,
+  monogramColorsForSwatch,
   teamInitials
 } from './monogramColor';
 export { SegmentedControl, type SegmentedOption } from './SegmentedControl';

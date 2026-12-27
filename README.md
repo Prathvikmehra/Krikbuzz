@@ -234,3 +234,12 @@ Real free-tier console limits vs Krikbuzz safety-margined caps:
 - **Moderation outage asymmetry**: Pure ASCII text fails open (`rules_only`) when providers time out or daily shares exhaust, whereas non-Latin text returns `503 MODERATION_UNAVAILABLE` because static Unicode rules cover regional scripts less completely.
 - **Voice & Push browser constraints**: Voice dictation relies on Chrome/Edge/Safari Web Speech API (hidden on unsupported browsers like Firefox); iOS Safari requires installing the PWA to Home Screen before enabling Web Push notifications.
 - **Dependency audit note**: `npm --prefix client audit --omit=dev` reports `0` vulnerabilities; `npm --prefix server audit --omit=dev` reports 1 high advisory on `zod < 4.6.6` whose only upstream fix is a breaking major upgrade to `zod@4.x` (`npm audit fix --force` avoided intentionally so existing Zod v3 validation schemas remain stable).
+
+---
+
+## Design ("Scorebook")
+
+- **Theme**: **Scorebook** defaults to Light **"Whites"** (`#F4EEE1` warm cream paper, `#1C1A16` ink, `#17613B` turf green) regardless of OS setting, with Dark **"Dusk"** (`#14110E` charcoal, `#7FC795` sage) and **System** selectable from the header menu (`localStorage` `'krik-theme'`, pre-painted by [theme-init.js](client/public/theme-init.js)). Match heroes, the featured home live card, and the sticky mini scorebar share a flat turf-green **Scoreboard Slab** (`--slab: #0F2A1D` / `#0B2118`, `--slab-num: #FFC93C`) framed by an inner dashed seam border.
+- **Typography & layout**: Self-hosted Latin-only `@fontsource-variable/bricolage-grotesque` (`Bricolage Grotesque Variable`) for headings, display numerals, and mechanical `RollingNumber` score columns, paired with `@fontsource-variable/figtree` (`Figtree Variable`) for body copy (`~64 KB` combined font payload, zero CDNs). Flat surfaces with hairline `1px` borders, `2px` dashed seam dividers, `6/10/14px` radii, and curated 8-swatch earthy team monograms (`>= 4.5:1` WCAG AA contrast in both themes).
+- **Celebrations & switch**: Moment overlays (`SIX!`, `FOUR!`, `WICKET!`) are governed by [momentController.ts](client/src/fx/momentController.ts) plus a dependency-free Canvas 2D particle engine ([engine.ts](client/src/fx/engine.ts), max 220 pooled particles, idle when inactive). Fans can toggle **Celebrations** (`krik-fx`, default On) inside the app-bar menu; effects automatically stand down for `prefers-reduced-motion` or `Save-Data`.
+
