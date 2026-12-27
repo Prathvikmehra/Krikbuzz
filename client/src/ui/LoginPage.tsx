@@ -6,7 +6,7 @@ import { FormEvent, useState } from 'react';
 import { ApiError } from '../api';
 import { useAuth } from '../auth/AuthContext';
 
-export function LoginPage() {
+export function LoginPage({ nextHash = null }: { nextHash?: string | null }) {
   const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -24,7 +24,7 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login(email.trim(), password);
-      window.location.hash = '#/';
+      window.location.hash = nextHash ?? '#/';
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not log in. Please try again.');
     } finally {

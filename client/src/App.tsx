@@ -8,6 +8,7 @@ import { useMatchFeed } from './feed/useMatchFeed';
 import { FxProvider } from './fx/FxContext';
 import { useHashRoute } from './router';
 import { ThemeProvider } from './theme/ThemeContext';
+import { AdminPage } from './ui/AdminPage';
 import { Header } from './ui/Header';
 import { LoginPage } from './ui/LoginPage';
 import { MatchList } from './ui/MatchList';
@@ -36,6 +37,8 @@ function AppRoutes() {
       document.title = 'Log in · Krikbuzz Live';
     } else if (route.name === 'signup') {
       document.title = 'Sign up · Krikbuzz Live';
+    } else if (route.name === 'admin') {
+      document.title = 'Admin console · Krikbuzz Live';
     }
   }, [route.name]);
 
@@ -51,9 +54,11 @@ function AppRoutes() {
           <Header />
           <main id="main-content" className="main-container">
             {route.name === 'login' ? (
-              <LoginPage />
+              <LoginPage nextHash={route.nextHash} />
             ) : route.name === 'signup' ? (
               <SignupPage />
+            ) : route.name === 'admin' ? (
+              <AdminPage />
             ) : (
               <MatchList />
             )}

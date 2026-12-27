@@ -402,3 +402,173 @@ export async function sendTestPush(endpoint: string): Promise<{ ok: boolean }> {
     body: { endpoint }
   });
 }
+
+export interface AdminOverviewMatch {
+  id: string;
+  title: string;
+  status: MatchStatus;
+  isSimulated: boolean;
+  simRunning: boolean;
+  gameNo: number;
+  latestSeq: number;
+  lastBallAt: string | null;
+  pausedAt: string | null;
+  autoResumeAt: string | null;
+}
+
+export interface AdminLlmLaneStatus {
+  id: string;
+  usedToday: number;
+  capToday: number;
+  circuit: string;
+}
+
+export interface AdminLlmPurposeStatus {
+  name: string;
+  usedToday: number;
+  capToday: number;
+}
+
+export interface AdminLlmStatus {
+  enabled: boolean;
+  lanes: AdminLlmLaneStatus[];
+  purposes: AdminLlmPurposeStatus[];
+  latency?: {
+    moderation?: { count: number; p50Ms: number; p95Ms: number; lastLane: string | null };
+  };
+}
+
+export interface AdminOverviewCounts {
+  usersByRole: { fan: number; admin: number };
+  chatMessages: number;
+  predictions: number;
+  scoredPredictions: number;
+  pushSubscriptions: number;
+  moderationBlocks24h: number;
+  balls: number;
+}
+
+export interface AdminOverviewResponse {
+  generatedAt: string;
+  matches: AdminOverviewMatch[];
+  counts: AdminOverviewCounts;
+  boost: { active: boolean; until: string | null };
+  llm: AdminLlmStatus;
+  instance: {
+    id: string;
+    count: number;
+    leader: boolean;
+    redis: 'connected' | 'down' | 'disabled';
+    wsConnections: number;
+  };
+  build: { commit: string; startedAt: string };
+}
+
+export interface PublicStatusResponse {
+  status: string;
+  build: { commit: string; startedAt: string };
+  instanceId: string;
+  instanceCount: number;
+  uptimeSeconds: number;
+  redis: 'connected' | 'down' | 'disabled';
+  leader: boolean;
+  wsConnections: number;
+  rooms: Record<string, { clients: number; ringLastSeq: number | null }>;
+  llm: AdminLlmStatus;
+  chat: { sendLatency: { count: number; p50Ms: number; p95Ms: number } };
+  boost: { active: boolean; until: string | null };
+}
+
+export interface AdminModerationEntry {
+  id: number;
+  createdAt: string;
+  matchId: string | null;
+  layer: 'rules' | 'llm';
+  category: string | null;
+  excerpt: string;
+  userName: string | null;
+}
+
+export interface AdminUserSummaryItem {
+  id: string;
+  name: string;
+  emailMasked: string;
+  role: 'fan' | 'admin';
+  createdAt: string;
+  chatCount: number;
+  predictionCount: number;
+}
+
+export interface AdminAuditEntryItem {
+  id: number;
+  createdAt: string;
+  adminName: string;
+  action: string;
+  params: Record<string, unknown>;
+}
+
+export async function fetchPublicStatus(): Promise<PublicStatusResponse> {
+  return fetchJson<PublicStatusResponse>('/api/status');
+}
+
+export async function fetchAdminOverview(token: string): Promise<AdminOverviewResponse> {
+  return fetchJson<AdminOverviewResponse>('/api/admin/overview', { token });
+}
+
+export async function fetchAdminModerationLog(
+  token: string,
+  limit = 50
+): Promise<{ entries: AdminModerationEntry[] }> {
+  return fetchJson<{ entries: AdminModerationEntry[] }>(
+    `/api/admin/moderation-log?limit=${limit}`,
+    { token }
+  );
+}
+
+export async function fetchAdminUsers(
+  token: string,
+  limit = 50
+): Promise<{ users: AdminUserSummaryItem[] }> {
+  return fetchJson<{ users: AdminUserSummaryItem[] }>(`/api/admin/users?limit=${limit}`, {
+    token
+  });
+}
+
+export async function fetchAdminAudit(
+  token: string,
+  limit = 30
+): Promise<{ entries: AdminAuditEntryItem[] }> {
+  return fetchJson<{ entries: AdminAuditEntryItem[] }>(`/api/admin/audit?limit=${limit}`, {
+    token
+  });
+}
+
+export async function adminSimulateAction(
+  token: string,
+  matchId: string,
+  action: 'tick' | 'start' | 'stop' | 'reset'
+): Promise<{ ok: boolean; action: string; latestSeq: number }> {
+  return fetchJson<{ ok: boolean; action: string; latestSeq: number }>(
+    `/api/matches/${encodeURIComponent(matchId)}/simulate`,
+    { method: 'POST', token, body: { action } }
+  );
+}
+
+export async function adminStartCommentaryBoost(
+  token: string,
+  minutes: number
+): Promise<{ boost: { active: boolean; until: string | null } }> {
+  return fetchJson<{ boost: { active: boolean; until: string | null } }>(
+    '/api/admin/commentary-boost',
+    { method: 'POST', token, body: { minutes } }
+  );
+}
+
+export async function adminCancelCommentaryBoost(
+  token: string
+): Promise<{ boost: { active: boolean; until: string | null } }> {
+  return fetchJson<{ boost: { active: boolean; until: string | null } }>(
+    '/api/admin/commentary-boost',
+    { method: 'DELETE', token }
+  );
+}

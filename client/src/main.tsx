@@ -8,6 +8,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './styles/components.css';
 import './styles/layout.css';
+import './styles/admin.css';
 import { App } from './App';
 
 const rootEl = document.getElementById('root');

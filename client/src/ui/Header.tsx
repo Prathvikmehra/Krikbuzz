@@ -2,7 +2,7 @@
  * Sticky 56px blurred app bar with brand mark, connection pill, and settings/account popover menu.
  * Houses Theme selector, Wicket alerts control, PWA install prompts, auth links, and status banners.
  */
-import { ChevronDown, Download, LogOut, Sparkles, User } from 'lucide-react';
+import { ChevronDown, Download, LogOut, Shield, Sparkles, User } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useFx } from '../fx/FxContext';
 import { ConnectionStatus } from '../net/socket';
@@ -68,25 +68,39 @@ export function Header({ connectionStatus, matchId }: HeaderProps) {
               <>
                 <div className="menu-section">
                   {user ? (
-                    <div className="menu-user-row">
-                      <div>
-                        <div style={{ fontWeight: 700 }}>{user.name}</div>
-                        <div className="muted" style={{ fontSize: '0.84rem' }}>
-                          {user.email}
+                    <>
+                      <div className="menu-user-row">
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{user.name}</div>
+                          <div className="muted" style={{ fontSize: '0.84rem' }}>
+                            {user.email}
+                          </div>
                         </div>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            close();
+                            logout();
+                          }}
+                        >
+                          <Icon icon={LogOut} size={16} />
+                          Log out
+                        </Button>
                       </div>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          close();
-                          logout();
-                        }}
-                      >
-                        <Icon icon={LogOut} size={16} />
-                        Log out
-                      </Button>
-                    </div>
+                      {user.role === 'admin' ? (
+                        <div style={{ marginTop: '8px' }}>
+                          <a
+                            className="ui-btn ui-btn-secondary ui-btn-sm"
+                            href="#/admin"
+                            onClick={close}
+                          >
+                            <Icon icon={Shield} size={16} />
+                            Admin console
+                          </a>
+                        </div>
+                      ) : null}
+                    </>
                   ) : (
                     <div className="menu-link-row">
                       <a className="ui-btn ui-btn-primary ui-btn-sm" href="#/login" onClick={close}>
