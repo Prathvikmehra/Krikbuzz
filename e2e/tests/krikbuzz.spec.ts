@@ -1,6 +1,6 @@
 /**
- * End-to-end Playwright and axe-core accessibility tests for Krikbuzz Live (UI-1 redesign).
- * Covers live updates, theme persistence, keyboard tabs & menu, flows, offline SW, layout stability, and screenshots.
+ * End-to-end Playwright and axe-core verification for Krikbuzz Live (UI-1B Scorebook theme + Celebrations).
+ * Verifies live score/timeline, tabular numerals, Celebrations toggle & synthetic-six canvas, theme defaults, and screenshots.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCREENSHOT_DIR = path.resolve(HERE, '..', 'screenshots');
 const TABS = ['live', 'scorecard', 'predict', 'leaderboard', 'chat', 'ask'] as const;
 
-async function setThemeAndReload(page: Page, theme: 'dark' | 'light') {
+async function setThemeAndReload(page: Page, theme: 'light' | 'dark') {
   await page.evaluate((t) => {
     window.localStorage.setItem('krik-theme', t);
   }, theme);
@@ -20,15 +20,15 @@ async function setThemeAndReload(page: Page, theme: 'dark' | 'light') {
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 }
 
-async function saveShot(page: Page, name: string) {
+async function saveShot(page: Page, name: string, keepScroll = false) {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.evaluate(async () => {
-    window.scrollTo(0, 0);
+  await page.evaluate(async (preserve) => {
+    if (!preserve) window.scrollTo(0, 0);
     await document.fonts.ready;
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     );
-  });
+  }, keepScroll);
   await page.waitForTimeout(120);
   const target = path.join(SCREENSHOT_DIR, name);
   try {
@@ -52,7 +52,7 @@ async function assertNoHorizontalOverflow(page: Page, label: string) {
 }
 
 async function scanAxe(page: Page, label: string, theme: 'light' | 'dark') {
-  await page.waitForTimeout(50);
+  await page.waitForTimeout(60);
   const results = await new AxeBuilder({ page }).analyze();
   const severe = results.violations.filter(
     (v) => v.impact === 'serious' || v.impact === 'critical'
@@ -75,8 +75,65 @@ async function scanAxe(page: Page, label: string, theme: 'light' | 'dark') {
   expect(severe, `Axe serious/critical violations on ${label} (${theme})`).toEqual([]);
 }
 
-test.describe('Krikbuzz Live browser verification', () => {
-  test('1. Home lists demo match with LIVE badge and captures dark/light home screenshots', async ({
+async function setupSyntheticSixRoute(page: Page) {
+  await page.routeWebSocket(/\/ws\b/, (ws) => {
+    let injected = false;
+    let sawCaughtUp = false;
+    const server = ws.connectToServer();
+    ws.onMessage((msg) => server.send(msg));
+    server.onMessage((msg) => {
+      ws.send(msg);
+      if (typeof msg !== 'string') return;
+      try {
+        const parsed = JSON.parse(msg) as Record<string, unknown>;
+        if (parsed.type === 'caught_up') {
+          sawCaughtUp = true;
+          return;
+        }
+        if (sawCaughtUp && !injected && parsed.type === 'ball') {
+          injected = true;
+          const currentScore = (parsed.score as {
+            runs: number;
+            wickets: number;
+            legalBalls: number;
+            overs: string;
+          }) ?? { runs: 0, wickets: 0, legalBalls: 1, overs: '0.1' };
+          const nextLegal = currentScore.legalBalls + 1;
+          const synthetic = {
+            ...parsed,
+            seq: Number(parsed.seq) + 1,
+            delivery: Number(parsed.delivery) + 1,
+            legal: true,
+            runsBat: 6,
+            extraType: null,
+            extraRuns: 0,
+            totalRuns: 6,
+            wicket: false,
+            wicketKind: null,
+            playerOut: null,
+            commentary: null,
+            commentarySource: null,
+            emittedAt: Date.now(),
+            score: {
+              runs: currentScore.runs + 6,
+              wickets: currentScore.wickets,
+              legalBalls: nextLegal,
+              overs: `${Math.floor(nextLegal / 6)}.${nextLegal % 6}`
+            }
+          };
+          setTimeout(() => {
+            ws.send(JSON.stringify(synthetic));
+          }, 150);
+        }
+      } catch {
+        // Ignore non-JSON frames.
+      }
+    });
+  });
+}
+
+test.describe('Krikbuzz Live Scorebook browser verification', () => {
+  test('1. Default theme stays light under emulated dark, Home lists LIVE demo card, and saves light/dark home shots', async ({
     page
   }, testInfo) => {
     const pageErrors: string[] = [];
@@ -86,7 +143,11 @@ test.describe('Krikbuzz Live browser verification', () => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
 
+    await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto('/#/');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F4EEE1');
+
     const matchesSection = page.locator('[aria-label="Matches"]');
     await expect(matchesSection).toBeVisible();
     const demoCard = matchesSection.locator('a[href="#/match/demo"]');
@@ -94,19 +155,20 @@ test.describe('Krikbuzz Live browser verification', () => {
     await expect(demoCard).toContainText(/LIVE/i);
     await expect(demoCard).toContainText(/Open match centre/i);
 
-    await assertNoHorizontalOverflow(page, 'home-dark');
-    await saveShot(page, `home-${testInfo.project.name}-dark.png`);
-
-    await setThemeAndReload(page, 'light');
-    await expect(demoCard).toBeVisible();
     await assertNoHorizontalOverflow(page, 'home-light');
     await saveShot(page, `home-${testInfo.project.name}-light.png`);
+
+    await setThemeAndReload(page, 'dark');
+    await expect(demoCard).toBeVisible();
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#14110E');
+    await assertNoHorizontalOverflow(page, 'home-dark');
+    await saveShot(page, `home-${testInfo.project.name}-dark.png`);
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
 
-  test('2. Match page updates live score cleanly with zero score-area shift and captures screenshots', async ({
+  test('2. Live score updates without height shift, digits are tabular, and saves live & scorecard shots', async ({
     page
   }, testInfo) => {
     const pageErrors: string[] = [];
@@ -125,6 +187,26 @@ test.describe('Krikbuzz Live browser verification', () => {
 
     const bodyText = await page.locator('main').innerText();
     expect(bodyText).not.toContain('Notifications are blocked');
+
+    // Measure rendered tabular widths of 0..9 in var(--font-num).
+    await page.evaluate(() => document.fonts.ready);
+    const digitWidths = await page.evaluate(() => {
+      const div = document.createElement('div');
+      div.style.cssText =
+        'position:fixed;top:-999px;font-family:var(--font-num);font-size:64px;font-weight:700;font-variant-numeric:tabular-nums;';
+      const spans = '0123456789'.split('').map((ch) => {
+        const s = document.createElement('span');
+        s.style.display = 'inline-block';
+        s.textContent = ch;
+        div.appendChild(s);
+        return s;
+      });
+      document.body.appendChild(div);
+      const out = spans.map((s) => Math.round(s.getBoundingClientRect().width * 100) / 100);
+      div.remove();
+      return out;
+    });
+    expect(new Set(digitWidths).size, `Non-tabular digits: ${JSON.stringify(digitWidths)}`).toBe(1);
 
     const beforeScoreLineBox = await scoreLine.boundingBox();
     expect(beforeScoreLineBox).not.toBeNull();
@@ -160,10 +242,17 @@ test.describe('Krikbuzz Live browser verification', () => {
     expect(afterScoreLineBox).not.toBeNull();
     expect(Math.abs(afterScoreLineBox!.height - beforeScoreLineBox!.height)).toBeLessThanOrEqual(1);
 
-    await saveShot(page, `live-${testInfo.project.name}-dark.png`);
-    await setThemeAndReload(page, 'light');
-    await expect(feedRows.first()).toBeVisible();
     await saveShot(page, `live-${testInfo.project.name}-light.png`);
+    await page.click('#tab-scorecard');
+    await expect(page.locator('[aria-label="Run-rate worm chart"] svg[role="img"]')).toBeVisible();
+    await saveShot(page, `scorecard-${testInfo.project.name}-light.png`);
+
+    await setThemeAndReload(page, 'dark');
+    await expect(feedRows.first()).toBeVisible();
+    await saveShot(page, `live-${testInfo.project.name}-dark.png`);
+    await page.click('#tab-scorecard');
+    await expect(page.locator('[aria-label="Run-rate worm chart"] svg[role="img"]')).toBeVisible();
+    await saveShot(page, `scorecard-${testInfo.project.name}-dark.png`);
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
@@ -221,11 +310,12 @@ test.describe('Krikbuzz Live browser verification', () => {
     expect(focusedInsideTablist).toBe(false);
   });
 
-  test('4. Menu keyboard focus, theme toggle persistence, and mobile mini scorebar work', async ({
+  test('4. Menu keyboard focus, Dark/Light & Celebrations switch persistence, no canvas when off, and mini scorebar work', async ({
     page
   }, testInfo) => {
     await page.goto('/#/match/demo');
     await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
+    await expect(page.locator('canvas.fx-canvas')).toHaveCount(1);
 
     const trigger = page.locator('.ui-menu-trigger');
     await trigger.focus();
@@ -233,24 +323,31 @@ test.describe('Krikbuzz Live browser verification', () => {
     const popover = page.locator('.menu-popover');
     await expect(popover).toBeVisible();
 
-    await saveShot(page, `menu-${testInfo.project.name}-dark.png`);
-
-    // Switch theme to Light inside the menu, reload, verify persistence + meta theme-color.
-    await popover.getByRole('radio', { name: 'Light' }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F3F6FB');
-
     await saveShot(page, `menu-${testInfo.project.name}-light.png`);
 
-    // Keyboard Escape closes menu and restores focus to trigger.
+    // Turn Celebrations off -> canvas must be removed immediately and stay absent after reload.
+    const fxSwitch = popover.getByRole('switch', { name: /Celebrations/i });
+    await expect(fxSwitch).toHaveAttribute('aria-checked', 'true');
+    await fxSwitch.click();
+    await expect(fxSwitch).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('canvas.fx-canvas')).toHaveCount(0);
+
+    // Switch theme to Dark inside menu -> data-theme='dark', meta=#14110E, persists on reload.
+    await popover.getByRole('radio', { name: 'Dark' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#14110E');
+
+    await saveShot(page, `menu-${testInfo.project.name}-dark.png`);
+
     await page.keyboard.press('Escape');
     await expect(popover).toHaveCount(0);
     await expect(trigger).toBeFocused();
 
     await page.reload();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#F3F6FB');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#14110E');
     await expect(page.locator('[aria-label="Scoreboard"]')).toBeVisible();
+    await expect(page.locator('canvas.fx-canvas')).toHaveCount(0);
 
     if (testInfo.project.name === 'mobile') {
       await expect(page.locator('.mini-scorebar')).toHaveCount(0);
@@ -286,22 +383,25 @@ test.describe('Krikbuzz Live browser verification', () => {
     const predictPanel = page.locator('#panel-predict');
     const pickBtn = predictPanel.locator('.predict-btn:not(:disabled)').first();
     await expect(pickBtn).toBeVisible({ timeout: 10000 });
-    await pickBtn.click();
-    // If the click raced with the last ball locking that over, retry once on the newly opened over.
-    const lockedImmediately = await predictPanel
-      .getByText('Locked in')
-      .isVisible()
-      .catch(() => false);
-    if (!lockedImmediately) {
-      await page.waitForTimeout(300);
-      if (
-        !(await predictPanel.getByText('Locked in').isVisible().catch(() => false)) &&
-        (await pickBtn.isVisible().catch(() => false))
-      ) {
-        await pickBtn.click();
-      }
-    }
-    await expect(predictPanel).toContainText('Locked in', { timeout: 8000 });
+    await expect
+      .poll(
+        async () => {
+          const locked = await predictPanel
+            .getByText('Locked in')
+            .isVisible()
+            .catch(() => false);
+          if (locked) return true;
+          if (await pickBtn.isVisible().catch(() => false)) {
+            await pickBtn.click().catch(() => undefined);
+          }
+          return await predictPanel
+            .getByText('Locked in')
+            .isVisible()
+            .catch(() => false);
+        },
+        { timeout: 10000, intervals: [400, 600, 800] }
+      )
+      .toBe(true);
 
     await page.click('#tab-chat');
     const msgText = 'Brilliant timing and clean fielding out there today';
@@ -366,7 +466,7 @@ test.describe('Krikbuzz Live browser verification', () => {
     await expect(page.locator('.offline-banner')).toHaveCount(0, { timeout: 8000 });
   });
 
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['light', 'dark'] as const) {
     test(`7. Zero horizontal overflow and zero serious/critical axe issues in ${theme} mode`, async ({
       page
     }) => {
@@ -402,70 +502,25 @@ test.describe('Krikbuzz Live browser verification', () => {
     });
   }
 
-  test('8. Synthetic live SIX overlay appears and auto-hides within 3.2s while real balls keep arriving', async ({
-    page
-  }) => {
-    let injected = false;
-    let sawCaughtUp = false;
+  for (const theme of ['light', 'dark'] as const) {
+    test(`8. Synthetic live SIX triggers mid-celebration capture (~700ms) and hides cleanly within 3.2s (${theme})`, async ({
+      page
+    }, testInfo) => {
+      if (theme === 'dark') {
+        await page.addInitScript(() => {
+          window.localStorage.setItem('krik-theme', 'dark');
+        });
+      }
+      await setupSyntheticSixRoute(page);
+      await page.goto('/#/match/demo');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 
-    await page.routeWebSocket(/\/ws\b/, (ws) => {
-      const server = ws.connectToServer();
-      ws.onMessage((msg) => server.send(msg));
-      server.onMessage((msg) => {
-        ws.send(msg);
-        if (typeof msg !== 'string') return;
-        try {
-          const parsed = JSON.parse(msg) as Record<string, unknown>;
-          if (parsed.type === 'caught_up') {
-            sawCaughtUp = true;
-            return;
-          }
-          if (sawCaughtUp && !injected && parsed.type === 'ball') {
-            injected = true;
-            const currentScore = (parsed.score as {
-              runs: number;
-              wickets: number;
-              legalBalls: number;
-              overs: string;
-            }) ?? { runs: 0, wickets: 0, legalBalls: 1, overs: '0.1' };
-            const nextLegal = currentScore.legalBalls + 1;
-            const synthetic = {
-              ...parsed,
-              seq: Number(parsed.seq) + 1,
-              delivery: Number(parsed.delivery) + 1,
-              legal: true,
-              runsBat: 6,
-              extraType: null,
-              extraRuns: 0,
-              totalRuns: 6,
-              wicket: false,
-              wicketKind: null,
-              playerOut: null,
-              commentary: null,
-              commentarySource: null,
-              emittedAt: Date.now(),
-              score: {
-                runs: currentScore.runs + 6,
-                wickets: currentScore.wickets,
-                legalBalls: nextLegal,
-                overs: `${Math.floor(nextLegal / 6)}.${nextLegal % 6}`
-              }
-            };
-            setTimeout(() => {
-              ws.send(JSON.stringify(synthetic));
-            }, 150);
-          }
-        } catch {
-          // Ignore non-JSON frames.
-        }
-      });
+      const burst = page.locator('.moment-burst');
+      await expect(burst).toBeVisible({ timeout: 10000 });
+      await expect(burst).toContainText('SIX!');
+      await page.waitForTimeout(700);
+      await saveShot(page, `celebration-${testInfo.project.name}-${theme}.png`);
+      await expect(burst).toHaveCount(0, { timeout: 3200 });
     });
-
-    await page.goto('/#/match/demo');
-    const burst = page.locator('.moment-burst');
-    await expect(burst).toBeVisible({ timeout: 10000 });
-    await expect(burst).toContainText('SIX!');
-    // Must auto-dismiss well before 3.2s even while real simulator deliveries arrive.
-    await expect(burst).toHaveCount(0, { timeout: 3200 });
-  });
+  }
 });
