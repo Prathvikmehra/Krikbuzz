@@ -9,8 +9,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^6.0.0",
-    "@fontsource/barlow-condensed": "^6.0.0",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.0",
+    "@fontsource-variable/figtree": "^6.0.0",
     "lucide-react": "^1.96.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

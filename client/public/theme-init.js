@@ -1,29 +1,29 @@
 /**
  * Synchronous pre-paint theme initializer loaded before stylesheets to prevent wrong-theme flash.
- * Reads 'krik-theme' from localStorage (default 'dark') and sets html[data-theme] and theme-color.
+ * Reads 'krik-theme' from localStorage (default 'light') and sets html[data-theme] and theme-color.
  */
 (function initTheme() {
-  var pref = 'dark';
+  var pref = 'light';
   try {
     var stored = window.localStorage.getItem('krik-theme');
     if (stored === 'light' || stored === 'dark' || stored === 'system') {
       pref = stored;
     }
   } catch {
-    // Storage access can throw in restricted contexts; fall back to dark default.
+    // Storage access can throw in restricted contexts; fall back to light Scorebook default.
   }
 
   var resolved = pref;
   if (pref === 'system') {
-    var prefersLight =
+    var prefersDark =
       typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-color-scheme: light)').matches;
-    resolved = prefersLight ? 'light' : 'dark';
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    resolved = prefersDark ? 'dark' : 'light';
   }
 
   document.documentElement.setAttribute('data-theme', resolved);
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', resolved === 'light' ? '#F3F6FB' : '#070D1A');
+    meta.setAttribute('content', resolved === 'dark' ? '#14110E' : '#F4EEE1');
   }
 })();
