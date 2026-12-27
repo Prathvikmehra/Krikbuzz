@@ -7,6 +7,7 @@ import path from 'path';
 import Redis from 'ioredis';
 import express, { Express } from 'express';
 import helmet from 'helmet';
+import { createAdminConsoleRouter } from './admin/routes';
 import { AskRouterDeps, createAskRouter } from './ask/routes';
 import { AskService } from './ask/service';
 import { createAuthRouter } from './auth/routes';
@@ -123,6 +124,18 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): Express {
   app.use(
     '/api/admin',
     createAdminBoostRouter(config, boostStore, { redisClient: deps.redisClient })
+  );
+  app.use(
+    '/api/admin',
+    createAdminConsoleRouter(config, {
+      boostStore,
+      llmRouter,
+      cluster,
+      startedAt: SERVER_STARTED_AT,
+      redisClient: deps.redisClient,
+      isLeader: deps.isLeader,
+      getHubStats: deps.getHubStats
+    })
   );
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/push', createPushRouter(config, { ...deps.push, redisClient: deps.redisClient }));
