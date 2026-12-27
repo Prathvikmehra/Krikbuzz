@@ -1,6 +1,6 @@
 /**
- * Match card component rendering either the featured live broadcast card or compact upcoming/completed grid cards.
- * Keeps each card as a single interactive link with zero nested interactive controls.
+ * Match card link for Home: renders the featured live match as a Scoreboard Slab
+ * and upcoming/secondary matches as perforated paper ticket cards with local countdowns.
  */
 import { MatchSummary } from '../api';
 import { formatStartTime } from '../format';
@@ -23,7 +23,7 @@ export function MatchCard({ match, featured = false, nowMs }: MatchCardProps) {
       : `${match.oversLimit} overs match`;
 
     return (
-      <a className="featured-match-link" href={href}>
+      <a className="slab featured-match-link" href={href}>
         <div className="featured-match-top">
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <Badge tone="live" pulse>
@@ -48,7 +48,7 @@ export function MatchCard({ match, featured = false, nowMs }: MatchCardProps) {
 
           <div className="featured-score-box">
             {score ? (
-              <div className="featured-score-num display-num">
+              <div className="featured-score-num display-num tabular">
                 {score.runs}/{score.wickets}{' '}
                 <span className="muted" style={{ fontSize: '1.15rem', fontWeight: 600 }}>
                   ({score.overs} ov)
@@ -70,45 +70,52 @@ export function MatchCard({ match, featured = false, nowMs }: MatchCardProps) {
 
   return (
     <a className="match-card-link" href={href}>
-      <div className="match-card-top">
-        {match.status === 'live' ? (
-          <Badge tone="live" pulse>
-            LIVE
-          </Badge>
-        ) : match.status === 'upcoming' ? (
-          <Badge tone="neutral">UPCOMING</Badge>
-        ) : (
-          <Badge tone="neutral">COMPLETED</Badge>
-        )}
-        <span className="label-caps muted tabular">{match.oversLimit} ov</span>
-      </div>
-
       <div>
-        <div className="match-vs-line">
-          <Monogram name={match.teamA} size="sm" decorative />
-          <h2 className="match-title">
-            {match.teamA} <span className="muted">vs</span> {match.teamB}
-          </h2>
-          <Monogram name={match.teamB} size="sm" decorative />
+        <div className="match-card-top" style={{ marginBottom: '10px' }}>
+          {match.status === 'live' ? (
+            <Badge tone="live" pulse>
+              LIVE
+            </Badge>
+          ) : match.status === 'upcoming' ? (
+            <Badge tone="neutral">UPCOMING</Badge>
+          ) : (
+            <Badge tone="neutral">COMPLETED</Badge>
+          )}
+          <span className="label-caps muted tabular">{match.oversLimit} ov</span>
         </div>
-        <div className="muted" style={{ marginTop: '4px' }}>
-          {match.title}
+
+        <div className="match-ticket-teams">
+          <div className="team-row">
+            <Monogram name={match.teamA} size="sm" decorative />
+            <span className="match-title">{match.teamA}</span>
+          </div>
+          <div className="team-row">
+            <Monogram name={match.teamB} size="sm" decorative />
+            <span className="match-title">{match.teamB}</span>
+          </div>
         </div>
+        {match.title && match.title !== `${match.teamA} vs ${match.teamB}` ? (
+          <div className="muted" style={{ marginTop: '6px' }}>
+            {match.title}
+          </div>
+        ) : null}
       </div>
 
-      {match.status === 'live' && match.score ? (
-        <div className="display-num" style={{ fontWeight: 700, fontSize: '1.4rem' }}>
-          {match.score.runs}/{match.score.wickets}{' '}
-          <span className="muted" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
-            ({match.score.overs} ov)
-          </span>
-        </div>
-      ) : (
-        <div className="muted" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <span>Starts {formatStartTime(match.startsAt)}</span>
-          {countdown ? <strong style={{ color: 'var(--brand)' }}>{countdown}</strong> : null}
-        </div>
-      )}
+      <div className="match-ticket-divider">
+        {match.status === 'live' && match.score ? (
+          <div className="display-num tabular" style={{ fontWeight: 700, fontSize: '1.4rem' }}>
+            {match.score.runs}/{match.score.wickets}{' '}
+            <span className="muted" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
+              ({match.score.overs} ov)
+            </span>
+          </div>
+        ) : (
+          <div className="muted" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <span>Starts {formatStartTime(match.startsAt)}</span>
+            {countdown ? <strong style={{ color: 'var(--brand)' }}>{countdown}</strong> : null}
+          </div>
+        )}
+      </div>
     </a>
   );
 }
