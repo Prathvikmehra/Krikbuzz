@@ -4,7 +4,8 @@
  */
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { BallDto, MatchState } from '@domain/types';
-import { MomentKind, momentFor } from '../feed/moment';
+import { momentFor } from '../feed/moment';
+import { MomentController, MomentState } from '../fx/momentController';
 import { chipLabel, describeBall } from '../format';
 import { ConnectionStatus } from '../net/socket';
 import { Badge, Chip, ChipTone, Monogram, VisuallyHidden } from './kit';
@@ -58,15 +59,48 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
   const battingTeam = isSecondInnings ? battingSecond : battingFirst;
   const latestBall = balls.length > 0 ? balls[balls.length - 1] : null;
 
-  const [burst, setBurst] = useState<MomentKind | null>(null);
+  const controllerRef = useRef<MomentController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = new MomentController({
+      isHidden: () =>
+        typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    });
+  }
+
+  const [momentState, setMomentState] = useState<MomentState>(() =>
+    controllerRef.current!.getState()
+  );
   const [flashing, setFlashing] = useState(false);
 
   const baselineReadyRef = useRef(false);
   const lastLiveSeqRef = useRef<number>(latestBall?.seq ?? 0);
   const lastScoreKeyRef = useRef<string>(`${active.runs}/${active.wickets}`);
+  const flashTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    // Do not trigger bursts or flash on initial load or while replaying ?since= history.
+    const ctrl = controllerRef.current!;
+    const unsub = ctrl.subscribe(setMomentState);
+
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') {
+        ctrl.dismiss();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', onVisibility);
+      ctrl.destroy();
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    // Never fire overlays or score flash on initial snapshot or while replaying ?since= history.
     if (connectionStatus !== 'live' || caughtUpCount === 0) {
       if (latestBall) {
         lastLiveSeqRef.current = Math.max(lastLiveSeqRef.current, latestBall.seq);
@@ -83,29 +117,26 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
     }
 
     const scoreKey = `${active.runs}/${active.wickets}`;
-    let flashTimer: number | undefined;
     if (scoreKey !== lastScoreKeyRef.current) {
       lastScoreKeyRef.current = scoreKey;
       setFlashing(true);
-      flashTimer = window.setTimeout(() => setFlashing(false), 600);
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+      flashTimerRef.current = window.setTimeout(() => {
+        flashTimerRef.current = null;
+        setFlashing(false);
+      }, 600);
     }
 
-    let burstTimer: number | undefined;
+    // Only trigger on a new seq so later commentary updates or non-moment balls cannot cancel the timer.
     if (latestBall && latestBall.seq > lastLiveSeqRef.current) {
       lastLiveSeqRef.current = latestBall.seq;
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        const moment = momentFor(latestBall);
-        if (moment) {
-          setBurst(moment);
-          burstTimer = window.setTimeout(() => setBurst(null), 2200);
-        }
+      const moment = momentFor(latestBall);
+      if (moment) {
+        controllerRef.current?.trigger(moment);
       }
     }
-
-    return () => {
-      if (flashTimer !== undefined) window.clearTimeout(flashTimer);
-      if (burstTimer !== undefined) window.clearTimeout(burstTimer);
-    };
   }, [latestBall, active.runs, active.wickets, connectionStatus, caughtUpCount]);
 
   let chaseRunsNeeded = 0;
@@ -232,9 +263,13 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
         )}
       </div>
 
-      {burst ? (
-        <div className={`moment-burst moment-burst-${burst}`} aria-hidden="true">
-          {burst.toUpperCase()}
+      {momentState.status === 'showing' ? (
+        <div
+          key={momentState.startedAt}
+          className={`moment-burst moment-burst-${momentState.kind}`}
+          aria-hidden="true"
+        >
+          <span className="moment-stamp">{momentState.kind.toUpperCase()}!</span>
         </div>
       ) : null}
     </section>

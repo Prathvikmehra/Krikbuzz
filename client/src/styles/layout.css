@@ -480,7 +480,7 @@
   }
 }
 
-/* Moment Burst Overlay */
+/* Moment Burst Overlay (self-hides via fill-mode both even if timers fail) */
 .moment-burst {
   position: absolute;
   inset: 0;
@@ -488,52 +488,73 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.moment-stamp {
   font-family: var(--font-display);
-  font-size: clamp(3rem, 11vw, 4.5rem);
+  font-size: clamp(2.5rem, 9vw, 4rem);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  animation: burstPop var(--dur-med) var(--ease-standard);
+  padding: 6px 20px;
+  border-radius: 10px;
+  border: 3px solid currentColor;
+  transform: rotate(-3deg);
 }
 
 .moment-burst-four {
-  background: rgba(19, 42, 79, 0.78);
+  background: rgba(19, 42, 79, 0.72);
   color: var(--chip-four-text);
+  animation: momentAutoHide 1600ms var(--ease-standard) both;
 }
 
 .moment-burst-six {
-  background: rgba(39, 30, 74, 0.8);
+  background: rgba(39, 30, 74, 0.76);
   color: var(--chip-six-text);
+  animation: momentAutoHide 2600ms var(--ease-standard) both;
 }
 
 .moment-burst-wicket {
-  background: rgba(61, 20, 38, 0.84);
+  background: rgba(61, 20, 38, 0.8);
   color: var(--chip-wicket-text);
+  animation: momentAutoHide 1800ms var(--ease-standard) both;
 }
 
 :root[data-theme='light'] .moment-burst-four {
-  background: rgba(225, 237, 255, 0.9);
+  background: rgba(225, 237, 255, 0.86);
   color: var(--chip-four-text);
 }
 
 :root[data-theme='light'] .moment-burst-six {
-  background: rgba(237, 230, 255, 0.9);
+  background: rgba(237, 230, 255, 0.88);
   color: var(--chip-six-text);
 }
 
 :root[data-theme='light'] .moment-burst-wicket {
-  background: rgba(252, 227, 233, 0.92);
+  background: rgba(252, 227, 233, 0.9);
   color: var(--chip-wicket-text);
 }
 
-@keyframes burstPop {
-  from {
+@keyframes momentAutoHide {
+  0% {
     opacity: 0;
+    visibility: visible;
     transform: scale(0.92);
   }
-  to {
+  8% {
     opacity: 1;
+    visibility: visible;
     transform: scale(1);
+  }
+  82% {
+    opacity: 1;
+    visibility: visible;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+    transform: scale(0.98);
   }
 }
 

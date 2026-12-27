@@ -390,4 +390,71 @@ test.describe('Krikbuzz Live browser verification', () => {
       expect(pageErrors).toEqual([]);
     });
   }
+
+  test('8. Synthetic live SIX overlay appears and auto-hides within 3.2s while real balls keep arriving', async ({
+    page
+  }) => {
+    let injected = false;
+    let sawCaughtUp = false;
+
+    await page.routeWebSocket(/\/ws\b/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((msg) => server.send(msg));
+      server.onMessage((msg) => {
+        ws.send(msg);
+        if (typeof msg !== 'string') return;
+        try {
+          const parsed = JSON.parse(msg) as Record<string, unknown>;
+          if (parsed.type === 'caught_up') {
+            sawCaughtUp = true;
+            return;
+          }
+          if (sawCaughtUp && !injected && parsed.type === 'ball') {
+            injected = true;
+            const currentScore = (parsed.score as {
+              runs: number;
+              wickets: number;
+              legalBalls: number;
+              overs: string;
+            }) ?? { runs: 0, wickets: 0, legalBalls: 1, overs: '0.1' };
+            const nextLegal = currentScore.legalBalls + 1;
+            const synthetic = {
+              ...parsed,
+              seq: Number(parsed.seq) + 1,
+              delivery: Number(parsed.delivery) + 1,
+              legal: true,
+              runsBat: 6,
+              extraType: null,
+              extraRuns: 0,
+              totalRuns: 6,
+              wicket: false,
+              wicketKind: null,
+              playerOut: null,
+              commentary: null,
+              commentarySource: null,
+              emittedAt: Date.now(),
+              score: {
+                runs: currentScore.runs + 6,
+                wickets: currentScore.wickets,
+                legalBalls: nextLegal,
+                overs: `${Math.floor(nextLegal / 6)}.${nextLegal % 6}`
+              }
+            };
+            setTimeout(() => {
+              ws.send(JSON.stringify(synthetic));
+            }, 150);
+          }
+        } catch {
+          // Ignore non-JSON frames.
+        }
+      });
+    });
+
+    await page.goto('/#/match/demo');
+    const burst = page.locator('.moment-burst');
+    await expect(burst).toBeVisible({ timeout: 10000 });
+    await expect(burst).toContainText('SIX!');
+    // Must auto-dismiss well before 3.2s even while real simulator deliveries arrive.
+    await expect(burst).toHaveCount(0, { timeout: 3200 });
+  });
 });
