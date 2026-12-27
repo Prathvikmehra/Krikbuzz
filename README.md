@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-![Krikbuzz Live Scorebook match centre](docs/screenshots/preview-live.png)
+<img src="docs/screenshots/preview-live.png" alt="Krikbuzz Live Scorebook match centre" width="720" />
 
 Real-time cricket match centre built on Express 5, TypeScript, PostgreSQL, Redis pub/sub, native WebSockets, and React. Every simulated ball is scored atomically inside PostgreSQL and fanned out across clustered instances with gap-free reconnect replay while sharing the exact `@domain` scoring rules with the browser PWA. Grounded AI moderation, ball commentary, Ask-the-match Q&A, innings summaries, over predictions, fan chat, voice Ask, wicket Web Push alerts, and an admin console (`#/admin`) run cleanly inside tight free-tier LLM quotas.
 
