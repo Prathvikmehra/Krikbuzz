@@ -85,6 +85,33 @@ ws.onmessage = (e) => {
 
 ---
 
+## Admin Console (`#/admin`)
+
+- **What it displays**: Simulator health & manual controls (`Tick`, `Start`, `Stop`, `Reset` with 4-second inline two-step confirm and auto-resume countdown computed from server timestamps), temporary Commentary Boost controls (`1..20` min), discovered server instances (`GET /api/status` sampled across requests, plus build commit), AI lane/purpose quota progress bars & latency (`p50`/`p95`), recent moderation blocks (60-char plain-text excerpts), newest users with **masked emails** (`p***@gmail.com`) and activity counts, and the latest privileged actions audit trail (`admin_audit`, capped at 500 retained rows).
+- **API parity**: Every console view and control is backed directly by the documented REST API below (`GET /api/admin/*`, `POST /api/matches/:id/simulate`, `POST/DELETE /api/admin/commentary-boost`), so judges and operators can use either the UI or `curl`.
+- **Server-enforced authorization**: Menu hiding and route checks on `#/admin` are purely UX; every admin endpoint enforces JWT verification (`requireAuth`), live PostgreSQL role lookup (`requireRole('admin')`), and per-admin rate limiting (`60/min` on read endpoints, `30/min` on simulator/boost mutations). `instance` inside `GET /api/admin/overview` always describes the specific server instance that answered that HTTP request.
+
+---
+
+## API Endpoints
+
+| Method & Path | Auth | Purpose |
+| --- | --- | --- |
+| `GET /api/health`, `GET /api/status` | Public | Health check, build commit, instance ID, LLM lane quotas & latencies |
+| `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me` | Public / Bearer | Fan registration (`role='fan'`), login, session verification |
+| `GET /api/matches`, `GET /api/matches/:id/state`, `GET /api/matches/:id/balls` | Public | Match list, full scorecard snapshot, incremental ball catch-up |
+| `POST /api/matches/:id/predictions`, `GET .../open`, `GET .../mine`, `GET .../leaderboard` | Auth / Public | Race-safe over predictions (`10`/`3`/`0` pts) and leaderboard |
+| `GET/POST /api/matches/:id/chat`, `GET/POST .../ask`, `GET .../summaries` | Public / Auth | Moderated chat (`5/10s`), grounded Ask-the-match, innings summaries |
+| `GET /api/push/config`, `POST/DELETE /api/push/subscribe`, `POST /api/push/test` | Public / Optional | Web Push VAPID config, subscription management, and test push |
+| `POST /api/matches/:id/simulate` | Admin | Manual `tick`, `start`, `stop`, or `reset` on simulated match (`30/min`, audited) |
+| `POST/DELETE /api/admin/commentary-boost` | Admin | Enable (`1..20` min) or cancel live LLM commentary boost (`30/min`, audited) |
+| `GET /api/admin/overview` | Admin | Match status, entity counts, boost, LLM quotas, answering `instance`, and `build` |
+| `GET /api/admin/moderation-log?limit=50` | Admin | Latest blocked message excerpts (max `200`, plain text, `no-store`) |
+| `GET /api/admin/users?limit=50` | Admin | Newest accounts with masked emails (`p***@gmail.com`) and activity counts (max `200`) |
+| `GET /api/admin/audit?limit=30` | Admin | Latest privileged admin and `system` watchdog audit entries (max `100`) |
+
+---
+
 ## How to Tell Which Commit Is Live
 
 Query `GET /api/status` and inspect the `build` object:
