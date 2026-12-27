@@ -36,8 +36,8 @@ export function MiniScorebar({
   }
 
   return (
-    <div className="mini-scorebar tabular" aria-hidden="true">
-      <span className="display-num" style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+    <div className="slab mini-scorebar tabular" aria-hidden="true">
+      <span className="display-num mini-scorebar-num">
         {teamShort} {active.runs}/{active.wickets} · {active.overs} ov
       </span>
       <span className="muted" style={{ fontSize: '0.86rem' }}>

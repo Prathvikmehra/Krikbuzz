@@ -1,6 +1,6 @@
 /**
- * Memoized two-column delivery row displaying outcome chip + over.delivery on the left,
- * and ball description, WICKET/AI badges, and italic commentary on the right.
+ * Scorebook delivery row using hairline dividers, boxed result chip + over.delivery,
+ * Wicket outline + text badge, and grounded italic commentary below.
  */
 import React from 'react';
 import { BallDto } from '@domain/types';
@@ -12,15 +12,7 @@ interface BallRowProps {
   isNewLive?: boolean;
 }
 
-function rowToneClass(ball: BallDto): string {
-  if (ball.wicket) return 'ball-row-wicket';
-  if (ball.extraType !== null) return 'ball-row-extra';
-  if (ball.runsBat === 4) return 'ball-row-four';
-  if (ball.runsBat === 6) return 'ball-row-six';
-  return '';
-}
-
-function rowChipTone(ball: BallDto): ChipTone {
+export function ballChipTone(ball: BallDto): ChipTone {
   if (ball.wicket) return 'wicket';
   if (ball.extraType !== null) return 'extra';
   if (ball.runsBat === 4) return 'four';
@@ -31,14 +23,18 @@ function rowChipTone(ball: BallDto): ChipTone {
 export const BallRow = React.memo(function BallRow({ ball, isNewLive = false }: BallRowProps) {
   const label = chipLabel(ball);
   const isDot = label === 'dot';
-  const classes = ['ball-row', rowToneClass(ball), isNewLive ? 'ball-row-enter' : '']
+  const classes = [
+    'ball-row',
+    ball.wicket ? 'ball-row-wicket' : '',
+    isNewLive ? 'ball-row-enter' : ''
+  ]
     .filter(Boolean)
     .join(' ');
 
   return (
     <li className={classes}>
       <div className="ball-left-col">
-        <Chip round tone={rowChipTone(ball)}>
+        <Chip round tone={ballChipTone(ball)}>
           {isDot ? (
             <>
               •<VisuallyHidden>dot ball</VisuallyHidden>
@@ -56,7 +52,7 @@ export const BallRow = React.memo(function BallRow({ ball, isNewLive = false }: 
         <p className="ball-text">
           {ball.wicket ? (
             <Badge tone="live" style={{ marginRight: '8px' }}>
-              WICKET
+              Wicket
             </Badge>
           ) : null}
           {describeBall(ball)}

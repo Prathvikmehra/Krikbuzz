@@ -1,14 +1,16 @@
 /**
- * Grouped newest-first ball-by-ball FeedTimeline capped at 200 deliveries.
- * Renders over headers computed from shared scoring helpers and highlights innings summaries above.
+ * Scorebook-styled newest-first ball timeline capped at 200 rows.
+ * Renders each over's header with boxed scorebook ball cells, over run total, and hairline rows.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BallDto, MatchState } from '@domain/types';
 import { InningsSummaryItem } from '../api';
-import { formatOverGroupHeader, groupBallsByOver } from '../feed/overGroups';
+import { groupBallsByOver } from '../feed/overGroups';
+import { chipLabel } from '../format';
 import { ConnectionStatus } from '../net/socket';
-import { BallRow } from './BallRow';
+import { BallRow, ballChipTone } from './BallRow';
 import { EmptyState } from './EmptyState';
+import { Chip, VisuallyHidden } from './kit';
 import { SummaryCard } from './SummaryCard';
 
 interface FeedProps {
@@ -81,23 +83,46 @@ export function Feed({
       {newestFirstSummaries.map((s) => (
         <SummaryCard key={`${s.gameNo}-${s.innings}`} summary={s} />
       ))}
-      {groups.map((group) => (
-        <section key={group.key} className="over-group" aria-label={`Over ${group.over}`}>
-          <header className="over-group-header tabular">
-            <strong>{formatOverGroupHeader(group)}</strong>
-            {group.inProgress ? (
-              <span className="label-caps" style={{ color: 'var(--brand)' }}>
-                Live over
+      {groups.map((group) => {
+        const chronologicalBalls = [...group.balls].reverse();
+        const runsWord = group.runs === 1 ? '1 run' : `${group.runs} runs`;
+        return (
+          <section key={group.key} className="over-group" aria-label={`Over ${group.over}`}>
+            <header className="over-group-header tabular">
+              <div className="over-group-left">
+                <strong className="display-num" style={{ fontSize: '1.08rem' }}>
+                  Over {group.over}
+                </strong>
+                <div className="over-group-cells" aria-hidden="true">
+                  {chronologicalBalls.map((b) => {
+                    const lbl = chipLabel(b);
+                    return (
+                      <Chip key={b.seq} tone={ballChipTone(b)} className="chip-cell">
+                        {lbl === 'dot' ? (
+                          <>
+                            •<VisuallyHidden>dot ball</VisuallyHidden>
+                          </>
+                        ) : (
+                          lbl
+                        )}
+                      </Chip>
+                    );
+                  })}
+                </div>
+              </div>
+              <span className="muted" style={{ fontWeight: 700 }}>
+                {runsWord} · {group.endScore.runs}/{group.endScore.wickets}
+                {group.inProgress ? ' · In progress' : ''}
               </span>
-            ) : null}
-          </header>
-          <ul className="feed-list">
-            {group.balls.map((ball) => (
-              <BallRow key={ball.seq} ball={ball} isNewLive={freshSeqSet.has(ball.seq)} />
-            ))}
-          </ul>
-        </section>
-      ))}
+            </header>
+            <ul className="feed-list">
+              {group.balls.map((ball) => (
+                <BallRow key={ball.seq} ball={ball} isNewLive={freshSeqSet.has(ball.seq)} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </div>
   );
 }

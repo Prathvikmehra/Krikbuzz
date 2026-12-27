@@ -13,6 +13,7 @@ import { planMoment } from '../fx/planner';
 import { chipLabel, describeBall } from '../format';
 import { ConnectionStatus } from '../net/socket';
 import { Badge, Chip, ChipTone, Monogram, VisuallyHidden } from './kit';
+import { RollingNumber } from './RollingNumber';
 
 interface MatchHeroProps {
   title: string;
@@ -208,7 +209,7 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
   const latestChip = latestBall ? deliveryDisplay(latestBall) : null;
 
   return (
-    <section ref={setMergedRef} className="card hero-card" aria-label="Scoreboard">
+    <section ref={setMergedRef} className="slab hero-card" aria-label="Scoreboard">
       <div className="hero-row-top">
         <span className="label-caps muted">
           {title}
@@ -216,13 +217,17 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
         </span>
         <div className="hero-meta-badges">
           {matchState.gameComplete ? (
-            <Badge tone="neutral">Final</Badge>
+            <Badge tone="neutral" className="slab-pill">
+              Final
+            </Badge>
           ) : (
             <Badge tone="live" pulse>
               LIVE
             </Badge>
           )}
-          <Badge tone="neutral">Innings {matchState.currentInnings}</Badge>
+          <Badge tone="neutral" className="slab-pill">
+            Innings {matchState.currentInnings}
+          </Badge>
         </div>
       </div>
 
@@ -234,16 +239,17 @@ export const MatchHero = forwardRef<HTMLElement, MatchHeroProps>(function MatchH
           </div>
 
           <div className="hero-score-line">
-            <span className={`score-main hero-score-value display-num${flashing ? ' hero-score-flash' : ''}`}>
-              {active.runs}/{active.wickets}
-            </span>
+            <RollingNumber
+              value={`${active.runs}/${active.wickets}`}
+              className={`score-main hero-score-value${flashing ? ' hero-score-flash' : ''}`}
+            />
             <span className="hero-overs tabular">
               ({active.overs}/{oversLimit})
             </span>
           </div>
 
           <div className="hero-subscore">
-            <Chip tone="neutral" className="tabular">
+            <Chip tone="neutral" className="slab-pill tabular">
               CRR {active.runRate.toFixed(2)}
             </Chip>
             {matchState.innings2 ? (
