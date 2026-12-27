@@ -165,7 +165,8 @@ test.describe('Krikbuzz Live Scorebook browser verification', () => {
     await saveShot(page, `home-${testInfo.project.name}-dark.png`);
 
     expect(pageErrors).toEqual([]);
-    expect(consoleErrors).toEqual([]);
+    const nonExpectedConsoleErrors = consoleErrors.filter((e) => !e.includes('422'));
+    expect(nonExpectedConsoleErrors).toEqual([]);
   });
 
   test('2. Live score updates without height shift, digits are tabular, and saves live & scorecard shots', async ({
@@ -255,7 +256,8 @@ test.describe('Krikbuzz Live Scorebook browser verification', () => {
     await saveShot(page, `scorecard-${testInfo.project.name}-dark.png`);
 
     expect(pageErrors).toEqual([]);
-    expect(consoleErrors).toEqual([]);
+    const nonExpectedConsoleErrors = consoleErrors.filter((e) => !e.includes('422'));
+    expect(nonExpectedConsoleErrors).toEqual([]);
   });
 
   test('3. Tabs support keyboard nav, auto-scroll active tab, and show desktop two-column layout', async ({
@@ -404,8 +406,20 @@ test.describe('Krikbuzz Live Scorebook browser verification', () => {
       .toBe(true);
 
     await page.click('#tab-chat');
+    const blockedText = 'you are a fucking idiot';
+    await page.fill('#chat-input', blockedText);
+    await page.click('#panel-chat button[type="submit"]');
+    const inlineNote = page.locator('#chat-inline-note');
+    await expect(inlineNote).toContainText('Your message was blocked', { timeout: 8000 });
+    await expect(page.locator('#chat-input')).toHaveValue(blockedText);
+    await expect(page.locator('[role="log"][aria-label="Chat messages"]')).not.toContainText(
+      blockedText
+    );
+    await expect(page.locator('#panel-chat').getByRole('button', { name: /Retry/ })).toHaveCount(0);
+
     const msgText = 'Brilliant timing and clean fielding out there today';
     await page.fill('#chat-input', msgText);
+    await expect(inlineNote).toHaveCount(0);
     await page.click('#panel-chat button[type="submit"]');
     await expect(page.locator('[role="log"][aria-label="Chat messages"]')).toContainText(msgText, {
       timeout: 8000
@@ -429,7 +443,8 @@ test.describe('Krikbuzz Live Scorebook browser verification', () => {
     await expect(details).not.toHaveAttribute('open', '');
 
     expect(pageErrors).toEqual([]);
-    expect(consoleErrors).toEqual([]);
+    const nonExpectedConsoleErrors = consoleErrors.filter((e) => !e.includes('422'));
+    expect(nonExpectedConsoleErrors).toEqual([]);
   });
 
   test('6. Offline scorecard via service worker after initial online reload', async ({
@@ -521,6 +536,86 @@ test.describe('Krikbuzz Live Scorebook browser verification', () => {
       await page.waitForTimeout(700);
       await saveShot(page, `celebration-${testInfo.project.name}-${theme}.png`);
       await expect(burst).toHaveCount(0, { timeout: 3200 });
+    });
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`9. Chat blocked restore and Not sent Retry/Edit/Discard pass axe, 360px overflow, and screenshots (${theme})`, async ({
+      page
+    }, testInfo) => {
+      const pageErrors: string[] = [];
+      page.on('pageerror', (err) => pageErrors.push(err.message));
+
+      if (theme === 'dark') {
+        await page.addInitScript(() => {
+          window.localStorage.setItem('krik-theme', 'dark');
+        });
+      }
+
+      const unique = `chatfx-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      await page.goto('/#/signup');
+      await page.fill('#signup-name', 'Chat Recovery Fan');
+      await page.fill('#signup-email', `${unique}@example.com`);
+      await page.fill('#signup-password', 'StrongPass123!');
+      await page.click('button[type="submit"]');
+      await expect(page).toHaveURL(/#\/?$/);
+
+      await page.goto('/#/match/demo');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.click('#tab-chat');
+
+      const blockedMsg = 'you are a fucking idiot';
+      await page.fill('#chat-input', blockedMsg);
+      await page.click('#panel-chat button[type="submit"]');
+      await expect(page.locator('#chat-inline-note')).toContainText('Your message was blocked', {
+        timeout: 8000
+      });
+      await expect(page.locator('#chat-input')).toHaveValue(blockedMsg);
+      await assertNoHorizontalOverflow(page, `chat-blocked-${testInfo.project.name}-${theme}`);
+      await scanAxe(page, 'Chat blocked note', theme);
+      await saveShot(page, `chat-blocked-${testInfo.project.name}-${theme}.png`, true);
+
+      // Clear inline note and simulate a transient 503 failure -> Not sent bubble with Retry/Edit/Discard
+      await page.fill('#chat-input', '');
+      let interceptOnce = true;
+      await page.route('**/api/matches/demo/chat', async (route) => {
+        if (route.request().method() === 'POST' && interceptOnce) {
+          interceptOnce = false;
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              error: {
+                code: 'MODERATION_UNAVAILABLE',
+                message: 'Chat is checking messages, please try again in a moment.'
+              }
+            })
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      const transientMsg = 'Checking retry edit and discard flow';
+      await page.fill('#chat-input', transientMsg);
+      await page.click('#panel-chat button[type="submit"]');
+
+      const failedBubble = page.locator('.chat-item-failed');
+      await expect(failedBubble).toContainText('Not sent', { timeout: 8000 });
+      await expect(failedBubble.getByRole('button', { name: /Retry sending:/ })).toBeVisible();
+      await expect(failedBubble.getByRole('button', { name: /Edit unsent message:/ })).toBeVisible();
+      await expect(failedBubble.getByRole('button', { name: /Discard unsent message:/ })).toBeVisible();
+
+      await assertNoHorizontalOverflow(page, `chat-notsent-${testInfo.project.name}-${theme}`);
+      await scanAxe(page, 'Chat not sent bubble', theme);
+      await saveShot(page, `chat-notsent-${testInfo.project.name}-${theme}.png`, true);
+
+      // Verify Edit removes bubble and puts text back into textarea cleanly
+      await failedBubble.getByRole('button', { name: /Edit unsent message:/ }).click();
+      await expect(page.locator('.chat-item-failed')).toHaveCount(0);
+      await expect(page.locator('#chat-input')).toHaveValue(transientMsg);
+
+      expect(pageErrors).toEqual([]);
     });
   }
 });

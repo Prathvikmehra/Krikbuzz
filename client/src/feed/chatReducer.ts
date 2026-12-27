@@ -11,6 +11,87 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export type ChatFailureKind = 'blocked' | 'rate_limit' | 'transient' | 'auth';
+export type ChatDraftAction = 'restore' | 'offer_restore' | 'keep';
+
+export interface ChatFailureOutcome {
+  kind: ChatFailureKind;
+  removeBubble: boolean;
+  draftAction: ChatDraftAction;
+  allowRetry: boolean;
+  allowEdit: boolean;
+  allowDiscard: boolean;
+  reconcileBeforeRetry: boolean;
+  note: string;
+  announcement: string;
+}
+
+export function failureOutcome(
+  status: number,
+  code: string | null | undefined,
+  ownDraftIsEmpty: boolean,
+  retryAfterSec?: number
+): ChatFailureOutcome {
+  if (status === 422 || code === 'MESSAGE_BLOCKED') {
+    return {
+      kind: 'blocked',
+      removeBubble: true,
+      draftAction: ownDraftIsEmpty ? 'restore' : 'offer_restore',
+      allowRetry: false,
+      allowEdit: false,
+      allowDiscard: false,
+      reconcileBeforeRetry: false,
+      note: 'Your message was blocked: please keep chat respectful. Edit it and send again.',
+      announcement: 'Message blocked'
+    };
+  }
+
+  if (status === 429 || code === 'RATE_LIMITED') {
+    const secs = typeof retryAfterSec === 'number' && retryAfterSec > 0 ? retryAfterSec : 5;
+    return {
+      kind: 'rate_limit',
+      removeBubble: false,
+      draftAction: 'keep',
+      allowRetry: true,
+      allowEdit: true,
+      allowDiscard: true,
+      reconcileBeforeRetry: false,
+      note: `Slow down: try again in ${secs} s`,
+      announcement: 'Slow down'
+    };
+  }
+
+  if (status === 401 || code === 'UNAUTHORIZED') {
+    return {
+      kind: 'auth',
+      removeBubble: true,
+      draftAction: ownDraftIsEmpty ? 'restore' : 'keep',
+      allowRetry: false,
+      allowEdit: false,
+      allowDiscard: false,
+      reconcileBeforeRetry: false,
+      note: 'Session expired. Please log in again.',
+      announcement: 'Session expired. Please log in again.'
+    };
+  }
+
+  const note =
+    code === 'MODERATION_UNAVAILABLE'
+      ? 'Chat is checking messages, please try again in a moment.'
+      : 'Not sent due to a connection problem. You can retry, edit, or discard.';
+  return {
+    kind: 'transient',
+    removeBubble: false,
+    draftAction: 'keep',
+    allowRetry: true,
+    allowEdit: true,
+    allowDiscard: true,
+    reconcileBeforeRetry: status === 0 || status >= 500,
+    note,
+    announcement: 'Message not sent'
+  };
+}
+
 export interface PendingChatMessage {
   clientId: string;
   matchId: string;
@@ -20,6 +101,9 @@ export interface PendingChatMessage {
   createdAt: string;
   status: 'sending' | 'failed';
   errorMessage?: string;
+  failureKind?: 'rate_limit' | 'transient';
+  reconcileBeforeRetry?: boolean;
+  sentBeforeId?: number;
 }
 
 export interface ChatState {
@@ -34,8 +118,29 @@ export type ChatAction =
   | { type: 'append'; message: ChatMessage }
   | { type: 'optimistic_add'; item: Omit<PendingChatMessage, 'status'> }
   | { type: 'optimistic_ack'; clientId: string; message: ChatMessage }
-  | { type: 'optimistic_fail'; clientId: string; errorMessage: string }
+  | {
+      type: 'optimistic_fail';
+      clientId: string;
+      errorMessage: string;
+      failureKind?: 'rate_limit' | 'transient';
+      reconcileBeforeRetry?: boolean;
+    }
   | { type: 'optimistic_remove'; clientId: string };
+
+export function findReconcileMatch(
+  messages: readonly ChatMessage[],
+  userId: string,
+  text: string,
+  afterId = 0
+): ChatMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.id > afterId && m.userId === userId && m.text === text) {
+      return m;
+    }
+  }
+  return null;
+}
 
 export const MAX_CHAT_DOM_MESSAGES = 200;
 
@@ -119,7 +224,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ...state,
         pending: state.pending.map((p) =>
           p.clientId === action.clientId
-            ? { ...p, status: 'failed', errorMessage: action.errorMessage }
+            ? {
+                ...p,
+                status: 'failed',
+                errorMessage: action.errorMessage,
+                failureKind: action.failureKind,
+                reconcileBeforeRetry: action.reconcileBeforeRetry
+              }
             : p
         )
       };
