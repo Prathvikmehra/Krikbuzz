@@ -11,7 +11,7 @@ import { useServiceWorkerUpdate } from '../pwa/register';
 import { ThemePreference } from '../theme/preference';
 import { useTheme } from '../theme/ThemeContext';
 import { ConnectionBadge, connectionStatusSummary } from './ConnectionBadge';
-import { BrandMark, Button, Icon, Menu, Monogram, SegmentedControl, SegmentedOption } from './kit';
+import { BrandMark, Button, Icon, Menu, Monogram, SegmentedControl, SegmentedOption, teamInitials } from './kit';
 import { WicketAlertsControl } from './WicketAlertsControl';
 
 interface HeaderProps {
@@ -48,7 +48,7 @@ export function Header({ connectionStatus, matchId }: HeaderProps) {
           <ConnectionBadge status={effectiveStatus} />
 
           <Menu
-            triggerLabel={user ? `${user.name} menu` : 'Log in and settings menu'}
+            triggerLabel={user ? `${teamInitials(user.name)} · ${user.name} menu` : 'Log in and settings menu'}
             panelLabel="Account and display settings"
             triggerContent={
               user ? (

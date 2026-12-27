@@ -178,7 +178,8 @@
 }
 
 .admin-table-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: 320px;
   max-width: 100%;
   border-radius: var(--radius-sm);
 }
@@ -228,7 +229,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .admin-card-wide {
+  .admin-card-wide,
+  .admin-card-full {
     grid-column: span 2;
   }
 }

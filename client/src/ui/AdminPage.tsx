@@ -129,12 +129,12 @@ export function AdminPage() {
             serverNowMs={serverNowMs}
             onActionDone={consoleState.refreshFastAndAudit}
           />
-          <QuotaCard llm={overview.llm} status={consoleState.status} />
           <SystemCard
             build={overview.build}
             instance={overview.instance}
             instances={consoleState.instances}
           />
+          <QuotaCard llm={overview.llm} status={consoleState.status} />
           <ModerationLogCard entries={consoleState.moderationLog} />
           <UsersCard counts={overview.counts} users={consoleState.users} />
           <AuditCard entries={consoleState.audit} />
