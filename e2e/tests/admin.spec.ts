@@ -197,6 +197,15 @@ test.describe('Admin console (#/admin)', () => {
     await setThemeAndReload(page, 'light');
     await expect(page.getByRole('heading', { name: 'Admin console' })).toBeVisible();
     await assertNoHorizontalOverflow(page, `${project}-admin-light`);
+    if (project === 'desktop') {
+      const sysScroll = await page
+        .locator('[role="region"][aria-label="Discovered instances"]')
+        .evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+      expect(
+        sysScroll.scrollWidth,
+        `System table clipped on desktop: scrollWidth=${sysScroll.scrollWidth} > clientWidth=${sysScroll.clientWidth}`
+      ).toBeLessThanOrEqual(sysScroll.clientWidth);
+    }
     await scanAxe(page, 'Admin console', 'light');
     await saveAdminShot(page, `admin-${project}-light.png`);
 

@@ -18,7 +18,7 @@ function formatShortTime(iso: string): string {
 
 export function ModerationLogCard({ entries }: { entries: readonly AdminModerationEntry[] | null }) {
   return (
-    <Card className="admin-card admin-card-wide" aria-labelledby="admin-modlog-heading">
+    <Card className="admin-card admin-card-desktop-wide" aria-labelledby="admin-modlog-heading">
       <div className="admin-card-head">
         <h2 id="admin-modlog-heading">Moderation log</h2>
         <Badge tone="neutral">{entries ? `${entries.length} entries` : 'Loading'}</Badge>
@@ -132,7 +132,7 @@ export function UsersCard({
 
 export function AuditCard({ entries }: { entries: readonly AdminAuditEntryItem[] | null }) {
   return (
-    <Card className="admin-card admin-card-full" aria-labelledby="admin-audit-heading">
+    <Card className="admin-card admin-card-desktop-wide" aria-labelledby="admin-audit-heading">
       <div className="admin-card-head">
         <h2 id="admin-audit-heading">Audit trail</h2>
         <Badge tone="neutral">{entries ? `Latest ${entries.length}` : 'Loading'}</Badge>

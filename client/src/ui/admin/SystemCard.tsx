@@ -13,7 +13,7 @@ interface SystemCardProps {
 
 export function SystemCard({ build, instance, instances }: SystemCardProps) {
   return (
-    <Card className="admin-card" aria-labelledby="admin-system-heading">
+    <Card className="admin-card admin-card-desktop-wide" aria-labelledby="admin-system-heading">
       <div className="admin-card-head">
         <h2 id="admin-system-heading">System &amp; instances</h2>
         {build ? (
@@ -38,11 +38,11 @@ export function SystemCard({ build, instance, instances }: SystemCardProps) {
           <thead>
             <tr>
               <th scope="col">ID</th>
-              <th scope="col">Leader</th>
+              <th scope="col">Ldr</th>
               <th scope="col">Redis</th>
               <th scope="col">WS</th>
-              <th scope="col">Ring seq</th>
-              <th scope="col">Uptime</th>
+              <th scope="col">Seq</th>
+              <th scope="col">Up</th>
             </tr>
           </thead>
           <tbody className="tabular">

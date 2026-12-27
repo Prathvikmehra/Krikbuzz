@@ -192,7 +192,7 @@
 
 .admin-table-wrap th,
 .admin-table-wrap td {
-  padding: 8px 10px;
+  padding: 6px 8px;
   text-align: left;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
@@ -240,7 +240,8 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .admin-card-wide {
+  .admin-card-wide,
+  .admin-card-desktop-wide {
     grid-column: span 2;
   }
 

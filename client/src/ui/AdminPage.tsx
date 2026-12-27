@@ -123,21 +123,21 @@ export function AdminPage() {
             serverNowMs={serverNowMs}
             onActionDone={consoleState.refreshFastAndAudit}
           />
+          <SystemCard
+            build={overview.build}
+            instance={overview.instance}
+            instances={consoleState.instances}
+          />
           <BoostCard
             boost={overview.boost}
             token={token}
             serverNowMs={serverNowMs}
             onActionDone={consoleState.refreshFastAndAudit}
           />
-          <SystemCard
-            build={overview.build}
-            instance={overview.instance}
-            instances={consoleState.instances}
-          />
-          <QuotaCard llm={overview.llm} status={consoleState.status} />
           <ModerationLogCard entries={consoleState.moderationLog} />
-          <UsersCard counts={overview.counts} users={consoleState.users} />
+          <QuotaCard llm={overview.llm} status={consoleState.status} />
           <AuditCard entries={consoleState.audit} />
+          <UsersCard counts={overview.counts} users={consoleState.users} />
         </div>
       ) : null}
     </div>
