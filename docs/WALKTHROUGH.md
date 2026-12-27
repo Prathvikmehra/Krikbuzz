@@ -1,6 +1,6 @@
 # Krikbuzz Live — Interview & Walkthrough Guide
 
-Prepared for the live technical walkthrough: spoken answers you can deliver naturally, exact file/symbol pointers when asked *"show me in code"*, tough follow-up Q&As, and an honest numbers cheat sheet verified directly against the codebase.
+Prepared for the live technical walkthrough: spoken answers you can deliver naturally, exact file/symbol pointers when asked *"show me in code"*, tough follow-up Q&As, and an honest numbers cheat sheet verified directly against the codebase (see [`ARCHITECTURE.md`](../ARCHITECTURE.md) for the full data model, flows, and trade-offs).
 
 ---
 
