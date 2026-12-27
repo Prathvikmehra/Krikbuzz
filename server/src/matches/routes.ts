@@ -5,6 +5,7 @@
 import Redis from 'ioredis';
 import { Router } from 'express';
 import { z } from 'zod';
+import { recordAdminAudit } from '../admin/audit';
 import { requireAuth, requireRole } from '../auth/middleware';
 import { ClusterFacade, getCluster } from '../cluster/cluster';
 import { WarmTracker } from '../commentary/warm';
@@ -240,6 +241,13 @@ export function createMatchesRouter(
             break;
           }
         }
+
+        await recordAdminAudit({
+          adminId: req.user!.id,
+          adminName: req.user!.name,
+          action: 'simulate',
+          params: { matchId, action: body.action }
+        });
 
         res.status(200).json({
           ok: true,

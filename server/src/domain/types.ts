@@ -161,6 +161,7 @@ export interface MatchRow {
   overs_limit: number;
   is_simulated: boolean;
   sim_running: boolean;
+  sim_paused_at?: Date | string | null;
   current_game_no: number;
   last_seq: string | number;
   starts_at: Date | string | null;

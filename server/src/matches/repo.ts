@@ -101,7 +101,11 @@ export async function getBallsSince(
 
 export async function setMatchSimRunning(matchId: string, running: boolean): Promise<MatchRow> {
   const res = await query<MatchRow>(
-    'UPDATE matches SET sim_running = $2 WHERE id = $1 RETURNING *',
+    `UPDATE matches
+     SET sim_running = $2,
+         sim_paused_at = CASE WHEN $2 THEN NULL ELSE COALESCE(sim_paused_at, now()) END
+     WHERE id = $1
+     RETURNING *`,
     [matchId, running]
   );
   if (res.rows.length === 0) {

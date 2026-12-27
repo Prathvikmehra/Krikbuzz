@@ -2,6 +2,7 @@
  * Drift-corrected background simulator loop driven by leader election with an auto-resume watchdog.
  * Advances running simulated matches at SIM_INTERVAL_MS and unpauses stuck demos past SIM_STOP_MAX_SECONDS.
  */
+import { recordAdminAudit } from '../admin/audit';
 import { AppConfig } from '../config';
 import { query } from '../db';
 import { logger } from '../logger';
@@ -36,12 +37,22 @@ export async function runDemoWatchdogStep(
     }
     if (nowMs - pausedAt > maxPausedMs) {
       await query(
-        'UPDATE matches SET sim_running = true WHERE id = $1 AND is_simulated = true AND sim_running = false',
+        'UPDATE matches SET sim_running = true, sim_paused_at = NULL WHERE id = $1 AND is_simulated = true AND sim_running = false',
         [row.id]
       );
       pausedSinceByMatch.delete(row.id);
       resumed.push(row.id);
       logger.warn({ matchId: row.id, maxPausedSeconds }, 'demo auto-resumed');
+      try {
+        await recordAdminAudit({
+          adminId: null,
+          adminName: 'system',
+          action: 'watchdog_auto_resume',
+          params: { matchId: row.id, maxPausedSeconds }
+        });
+      } catch (err) {
+        logger.warn({ err, matchId: row.id }, 'Failed to record watchdog auto-resume audit');
+      }
     }
   }
 

@@ -5,6 +5,7 @@
 import Redis from 'ioredis';
 import { Router } from 'express';
 import { z } from 'zod';
+import { recordAdminAudit } from '../admin/audit';
 import { requireAuth, requireRole } from '../auth/middleware';
 import { AppConfig } from '../config';
 import { parseWithSchema } from '../http/validate';
@@ -54,6 +55,12 @@ export function createAdminBoostRouter(
       if (!(await checkAdminRateLimit(req.user!.id, res))) return;
       const { minutes } = parseWithSchema(boostBodySchema, req.body);
       const boost = await boostStore.setBoostMinutes('demo', minutes);
+      await recordAdminAudit({
+        adminId: req.user!.id,
+        adminName: req.user!.name,
+        action: 'commentary_boost_start',
+        params: { minutes }
+      });
       res.json({ boost });
     } catch (err) {
       next(err);
@@ -64,6 +71,12 @@ export function createAdminBoostRouter(
     try {
       if (!(await checkAdminRateLimit(req.user!.id, res))) return;
       const boost = await boostStore.clearBoost('demo');
+      await recordAdminAudit({
+        adminId: req.user!.id,
+        adminName: req.user!.name,
+        action: 'commentary_boost_cancel',
+        params: { minutes: 0 }
+      });
       res.json({ boost });
     } catch (err) {
       next(err);
