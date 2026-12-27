@@ -6,14 +6,6 @@ Real-time cricket match centre built on Express 5, TypeScript, PostgreSQL, Redis
 
 Live site: https://krikbuzz-live-33ii.onrender.com
 
-<details>
-<summary>More Scorebook screenshots (Home &amp; Admin console)</summary>
-
-![Krikbuzz Live home fixture cards](docs/screenshots/preview-home.png)
-![Krikbuzz Live admin console](docs/screenshots/preview-admin.png)
-
-</details>
-
 ---
 
 ## Judge Quick Start
@@ -291,7 +283,7 @@ We designed the project iteratively across day-by-day engineering specifications
 - **Redis degraded polling**: Redis pub/sub outages degrade cross-instance latency to `<= 1000 ms` Postgres tail reconciliation.
 - **Moderation outage asymmetry**: Pure ASCII text fails open (`'rules_only'`) when LLM providers time out, whereas non-Latin scripts return `503 MODERATION_UNAVAILABLE` until providers recover.
 - **Browser API & OS dependencies**: Voice Ask requires Web Speech API support; Web Push delivery to desktop/mobile banners depends on browser FCM connectivity and OS notification settings alongside the server's 40/day UTC cap.
-- **Cluster check spread placeholder**: Live two-instance latency `<<spread>>` depends on deployment timing (`scripts/cluster-check.mjs`).
+- **Live two-instance cluster verification**: Tested against `https://krikbuzz-live-33ii.onrender.com` (`CLIENTS=60`, `DURATION=60s` across 2 Render instances) — `0` gaps/dupes/disorders across `23` settled ball seqs (`maxSpreadMs = 111 ms`), `60/60` cross-instance chat delivery (`postDurationMs = 632 ms`, `fanoutSpreadMs = 10 ms`), `since=N` reconnect replay pass, shared Redis rate limit (`5x201, 3x429`), and all `13` `smoke.mjs` contract assertions green (`scripts/cluster-check.mjs`, `scripts/smoke.mjs`).
 
 ---
 

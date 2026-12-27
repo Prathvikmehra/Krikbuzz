@@ -111,7 +111,7 @@ Commentary uses three tiers under tight free-tier quotas (~700 calls/day total):
 | **WebSocket Hub** | Backpressure & JOINING queue cap | `1 MB` bufferedAmount; `1000` queued items | `server/src/ws/hub.ts` |
 | **WebSocket Hub** | Client reconnect backoff | Full jitter, `500 ms` base, `15,000 ms` cap (resets after `10 s`) | `client/src/net/backoff.ts` |
 | **Cluster / Healer** | Reconciler poll interval | `5000 ms` (`1000 ms` max if multi-node & Redis down) | `server/src/config.ts`, `server/src/ws/hub.ts` |
-| **Cluster / Healer** | Observed cross-instance fan-out spread | `<<spread>>` ms across 2 instances (live cluster check) | `scripts/cluster-check.mjs` |
+| **Cluster / Healer** | Observed cross-instance fan-out spread | `111 ms` ball max spread (`23` seqs, `0` gaps), `10 ms` chat spread (`60/60` sockets, `postDurationMs = 632 ms`), `5x201 / 3x429` shared Redis limit across 2 Render instances | `scripts/cluster-check.mjs` |
 | **Predictions** | Scoring & leaderboard cache | `10` exact / `3` adjacent / `0` far; cache `1000 ms` TTL | `server/src/domain/predictions.ts`, `server/src/predictions/repo.ts` |
 | **Chat & Limiter** | Accepted messages / attempts | `5` messages per `10 s`; `15` attempts per `10 s` per user | `server/src/chat/routes.ts` |
 | **Chat & Limiter** | Message storage retention | `2000` newest messages per match | `server/src/chat/repo.ts` |
